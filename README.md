@@ -97,6 +97,12 @@ Lenovo ACPI Virtual Power Controller의 EnergyDrv 읽기 전용 확인:
 
 이 명령은 장치 핸들 오픈 및 상태 조회(IOCTL 0x831020C4)만 수행하며 팬 모드 변경(IOCTL 0x831020C0)은 호출하지 않습니다. 반환되는 숫자는 RPM이나 퍼센트가 아니라 드라이버의 원시 상태 값입니다.
 
+Lenovo DYTC 기능/버전 조회 (읽기 전용):
+
+    py -3 .\tools\probe_dytc.py
+
+이 명령은 EnergyDrv의 IOCTL 0x8310213C에 DYTC QUERY 명령값 0만 전달합니다. Linux Lenovo DYTC 구현에서 QUERY(0)는 기능 활성화 및 프로토콜 버전 확인용이며 SET/RESET 명령을 전송하지 않습니다. 따라서 Quiet/Balanced/Performance 모드를 변경하지 않습니다. 이 노트북 펌웨어가 동일한 DYTC 응답 형식을 지원하는지는 실제 출력으로 확인해야 합니다.
+
 저장소 루트에 생성되는 `ThinkBook_20VF_ACPI_*.zip`을 공유하면 AML의 WMI/ACPI 메서드를 분석할 수 있습니다. 덤프 도구는 Windows ACPI 테이블 조회 API만 사용하며 EC 레지스터에 접근하거나 쓰지 않습니다. Windows가 같은 서명의 여러 SSDT를 모두 제공하지 않을 수 있다는 점은 덤프 안에 기록됩니다.
 
 진단 스크립트와 덤프 도구는 사용자 시리얼 번호를 출력하거나 수집하지 않습니다.

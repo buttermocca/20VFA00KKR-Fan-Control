@@ -1,6 +1,12 @@
-# ThinkBook 14 G2 ARE Thermal Profile Control
+# ThinkBook 14 G2 ARE Fan Control Research
 
-Windows 11용 Lenovo DYTC 열관리 프로파일 GUI입니다. 대상 기기는 Lenovo ThinkBook 14 G2 ARE, Machine Type 20VF (예: 20VFA00KKR)입니다. **현재 GUI는 0~100% PWM 또는 목표 RPM을 직접 설정하지 않고, 실기기에서 검증된 Quiet / Performance 열관리 프로파일을 전환합니다.**
+대상 기기는 Lenovo ThinkBook 14 G2 ARE, Machine Type 20VF (예: 20VFA00KKR)입니다. **중요: 현재 `fan_control.py`는 DYTC Quiet / Balanced / Performance 프로파일 전환기일 뿐, 요청하신 수동 팬 RPM/PWM 제어 프로그램이 아닙니다. 0~100% 속도 설정은 구현·검증되지 않았습니다. Lenovo Vantage와 기능이 겹치므로 이 GUI를 수동 팬 제어 목적으로 사용하지 마십시오.**
+
+
+
+## 중요 정정: EC fan_mode 값의 의미
+
+Linux 커널 ABI 문서는 Lenovo `fan_mode` 값을 다음과 같이 정의합니다: `0=Super Silent`, `1=Standard`, `2=Dust Cleaning`, `4=Efficient Thermal Dissipation`. 이전 검사기는 공개 FanControl 플러그인의 내부 기준값 명칭을 그대로 가져와 값 0을 `NORMAL`로 표시했지만, 이는 공식 ABI의 모드 이름과 다릅니다. 또한 실기기에서 읽은 값이 이미 0이었으므로 값 0을 다시 쓴 이전 시험은 실제 모드 변경을 입증하지 못했습니다. mode 1 반복 시험도 R_FAN 상태 변화가 없었으며, 물리적인 RPM 변화가 계측되지 않았습니다. 기존 `NORMAL/FAST` 시험을 다시 실행하지 마십시오.
 
 ## 현재 확인된 기기 상태 (20VF / FACN33WW V1.16)
 
@@ -12,7 +18,7 @@ Windows 11용 Lenovo DYTC 열관리 프로파일 GUI입니다. 대상 기기는 
 
 공개 구현은 이 경로를 최저/정상/최고의 세 가지 모드에 사용하며 정확한 PWM 퍼센트 제어를 제공하지 않습니다. 일부 ThinkBook 모델은 호환되지 않는다고 보고되어 있어, 20VF에서 동작하는지는 먼저 읽기 전용으로 확인해야 합니다. Lenovo ASD HWM의 `spio.sys`도 조사 후보로 남겨 두되, 파일명만으로 팬 제어 기능을 추정하거나 드라이버를 수동 시작하지 마십시오. 진단 스크립트는 LITSSVC 서비스와 ITS/VPC 드라이버의 경로·버전·서명 정보를 읽기 전용으로 수집합니다. SuperIO는 커널 드라이버이므로 별도 수집기에서 `spio.sys` 파일을 직접 복사하고 메타데이터를 확인합니다. 서비스를 시작하거나 설정을 바꾸지 않습니다.
 
-현재는 ACPIVPC의 DYTC 프로파일과 EC fan_mode 경로가 확인됐습니다. 제한된 NORMAL/FAST 후보 시험으로 상태 변화와 자동 복귀를 먼저 확인한 뒤, Ubuntu Live USB에서 전체 DSDT/SSDT를 분석해 추가적인 팬 제어 메서드가 있는지 조사합니다.
+현재까지 확인된 것은 DYTC 열관리 프로파일과 불연속 EC fan_mode 경로뿐입니다. 수동 RPM/PWM 제어는 미확인 상태입니다. Windows API 덤프는 중복 SSDT를 모두 내보내지 못하므로 Ubuntu Live USB에서 전체 DSDT/SSDT를 확보해 별도의 팬 목표값 ACPI 메서드가 있는지 확인해야 합니다.
 
 ## 실기기 진단 결과 (사용자 ThinkBook 20VF / FACN33WW V1.16)
 
@@ -53,7 +59,7 @@ Linux 커널의 [Lenovo ideapad-laptop 구현](https://linux.googlesource.com/li
 
 이 ThinkBook의 `AcpiVpc.sys`는 read IOCTL `0x831020C4`에서 selector 14를 EC 명령 `0x2B`로 변환합니다. 이전 실기기 출력 `Raw state value: 0`은 이에 따라 **fan_mode 코드 0**으로 해석할 수 있습니다. `0x831020C0`에 후보 NORMAL 입력 `[6, 1, 0]`을 전송한 시험은 드라이버 성공 및 사후 읽기값 0을 확인했습니다. FAST 입력 `[6, 1, 1]`을 13회 전송한 제한 시험에서는 R_FAN 값이 바뀌지 않았고 NORMAL 복귀 후에도 0이었습니다. 실제 팬 소음/풍량 변화는 별도로 확인되지 않았으며, 상태 2/4도 시험하지 않았습니다. 0~100% 수동 PWM 제어와는 별개의 기능입니다.
 
-## 단발성 NORMAL 쓰기 사전검사
+## 과거 fan_mode 쓰기 시험 기록 (재실행 금지)
 
 `tools/test_fan_mode.py`를 추가했습니다. 기본 실행은 읽기 전용입니다.
 
@@ -63,17 +69,17 @@ Linux 커널의 [Lenovo ideapad-laptop 구현](https://linux.googlesource.com/li
 
     py -3 .\\tools\\test_fan_mode.py --set-normal --confirm
 
-이 첫 단계는 사전 읽기값이 이전 검사와 같은 `0`일 때만 진행하고, `0x831020C0`에 단 한 번 `[6, 1, 0]`을 전달합니다. 쓰기 후 `R_FAN`을 다시 읽어 이전 값과 일치하는지 검사합니다. 값이 다르거나 읽기 검증이 실패하면 가능한 범위에서 사전값 0을 다시 쓰고 복구를 확인합니다. 처음 읽은 값이 0이 아니면 아무것도 쓰지 않고 종료합니다.
+이 과거 시험은 사전 읽기값이 `0`일 때 `0x831020C0`에 `[6, 1, 0]`을 단 한 번 전달했습니다. 공식 Linux ABI상 이 값은 NORMAL이 아니라 Super Silent입니다. 쓰기 후 `R_FAN`을 다시 읽어 이전 값과 일치하는지 검사합니다. 값이 다르거나 읽기 검증이 실패하면 가능한 범위에서 사전값 0을 다시 쓰고 복구를 확인합니다. 처음 읽은 값이 0이 아니면 아무것도 쓰지 않고 종료합니다.
 
-이 테스트는 Lenovo 공개 플러그인이 `mode=0`을 NORMAL로 사용하는 사실에 기초한 후보 테스트이며, 사후 상태값이 0으로 유지된 결과만으로 팬의 물리적 회전 변화나 PWM 제어를 입증하지 않습니다. 짧은 FAST 펄스 시험은 아래 별도 절차로 실기기에서 수행했고, NORMAL 자동 복귀를 확인했습니다.
+이 시험은 당시 공개 플러그인의 내부 명칭에 의존해 `mode=0`을 NORMAL 후보라고 잘못 표기했습니다. 실제로는 이미 읽힌 `0`을 다시 썼기 때문에 모드 전환 여부를 판정할 수 없고, RPM/PWM 제어도 입증하지 못합니다.
 
-## 짧은 FAST 펄스 시험 (자동 NORMAL 복귀)
+## 과거 mode 1 반복 쓰기 시험 기록 (재실행 금지)
 
 NORMAL 후보 쓰기 시험에서 읽기값이 0으로 유지된 다음 단계로 `tools/test_fast_pulse.py`를 추가했습니다. 이 도구는 관리자 PowerShell을 요구하며 실행할 때 아래 두 인수를 모두 지정해야 합니다.
 
     py -3 .\\tools\\test_fast_pulse.py --pulse-fast --confirm
 
-실기기 결과(2026-12-07): FAST 쓰기 13회 동안 R_FAN은 계속 0이었고, NORMAL 복귀 후에도 0으로 확인됐습니다. 이것은 상태 레지스터 변화가 관찰되지 않았다는 뜻이며, 팬의 물리적 반응이 없었다는 증거는 아닙니다. **같은 FAST 반복 시험을 그대로 다시 실행하지 마십시오.** 팬 소음/풍량 변화 여부와 전체 ACPI 테이블을 먼저 확인합니다.
+실기기 결과(2026-12-07): mode 1 쓰기 13회 동안 R_FAN은 계속 0이었고, mode 0 복귀 후에도 0으로 확인됐습니다. 이것은 상태 레지스터 변화가 관찰되지 않았다는 뜻이며, 팬의 물리적 반응이 없었다는 증거는 아닙니다. **같은 FAST 반복 시험을 그대로 다시 실행하지 마십시오.** 팬 소음/풍량 변화 여부와 전체 ACPI 테이블을 먼저 확인합니다.
 
 **주의:** 팬이 잠시 빠르게 회전하거나 소음이 커질 수 있습니다. 통풍구를 막지 말고 평평하고 단단한 곳에서, 무거운 CPU/GPU 부하가 없는 상태로 수행하십시오. 전원 차단이나 강제 프로세스 종료까지 복귀를 보장할 수는 없습니다. 복귀 검증이 실패하면 FAST 시험을 반복하지 말고 Lenovo Vantage/Windows 냉각 설정 또는 재부팅 후 상태를 확인하고 결과를 공유하십시오. 이 테스트는 불연속 EC 모드 시험이며 PWM 퍼센트를 설정하지 않습니다.
 
@@ -82,9 +88,9 @@ NORMAL 후보 쓰기 시험에서 읽기값이 0으로 유지된 다음 단계�
 사용자가 `tools/test_fast_pulse.py --pulse-fast --confirm`를 실행했습니다.
 
 - 사전 `R_FAN`: 0
-- FAST 후보 쓰기 `[6, 1, 1]`: 13회
+- mode 1 쓰기 `[6, 1, 1]`: 13회
 - 시험 구간 중 `R_FAN` 변화: 없음, 계속 0
-- NORMAL 복귀 쓰기 `[6, 1, 0]`: 성공
+- mode 0 복귀 쓰기 `[6, 1, 0]`: 성공
 - 복귀 후 `R_FAN`: 0
 - 도구의 복귀 검증: PASS
 

@@ -25,7 +25,9 @@ Windows 11용 단일 팬 수동 속도 제어 GUI입니다. 대상 기기는 Len
 - `SuperIO` (Lenovo ASD HWM / `spio.sys`)는 설치되어 있으나 진단 시 `Stopped`
 - `Win32_Fan`의 "냉각 장치" 인스턴스는 있으나 `DesiredSpeed`와 `VariableSpeed` 값은 비어 있음
 
-`tools/probe_energydrv.py` 실행에서는 `\\.\EnergyDrv` 열기와 읽기 상태 IOCTL `0x831020C4`가 성공했고 4바이트 원시값 `0`을 반환했습니다. 이것은 ACPIVPC 드라이버의 읽기 요청이 응답했다는 뜻일 뿐, 0 RPM이나 정상 모드라는 뜻은 아닙니다. 공개 Lenovo 팬 제어 구현은 첫 상태값을 얻기 전에 별도의 NORMAL 쓰기 명령을 보내 기준값을 초기화합니다. 이 프로젝트는 아직 그 쓰기 명령을 전송하지 않았습니다.
+`tools/probe_energydrv.py`에서 사용한 IOCTL `0x831020C4`의 selector 14는 이 `AcpiVpc.sys` 바이너리에서 EC 명령 `0x2B`로 매핑됩니다. Linux 커널의 Lenovo `ideapad-laptop` 구현은 `0x2B`를 `VPCCMD_R_FAN`으로 정의하고 현재 fan_mode 상태를 읽는 데 사용합니다. 따라서 사용자 노트북에서 반환된 원시값 `0`은 RPM이나 퍼센트가 아니라 EC fan-mode/status 코드 0으로 해석하는 것이 타당합니다.
+
+Linux 구현은 별도로 `VPCCMD_W_FAN = 0x22`를 사용해 fan_mode를 쓰며 숫자 상태 0, 1, 2, 4를 허용하고 3을 거부합니다. 다만 각 숫자에 대응하는 팬 동작 이름과 Windows 드라이버를 통한 쓰기 요청 구조는 20VF에서 아직 검증하지 않았습니다. 이 경로는 불연속 fan_mode 전환이지 0~100% PWM 제어가 아닙니다. 이 프로젝트에서는 아직 팬 관련 쓰기 요청을 전송하지 않았습니다.
 
 공개된 Lenovo-Fan-Control의 다른 쓰기 IOCTL `0x831020C0`는 Dust Removal 동작을 반복 제어해 팬을 고속으로 유지하는 구현에 사용됩니다. 이것은 사용자가 요청한 연속적인 0~100% PWM 제어가 아니며, 20VF에서 안전하게 검증된 제어 계약도 아닙니다. 이 프로젝트에서는 해당 쓰기 루프를 실행하지 않습니다.
 
@@ -36,6 +38,12 @@ Windows 11용 단일 팬 수동 속도 제어 GUI입니다. 대상 기기는 Len
 사용자가 올린 Windows ACPI ZIP에는 38개 테이블 ID가 열거되어 있고 `SSDT` 서명이 21회 나타납니다. 하지만 Microsoft의 `GetSystemFirmwareTable` API는 같은 서명의 테이블을 모두 열거하면서도 실제 데이터 조회는 첫 번째 것만 반환합니다. 따라서 ZIP에는 `SSDT.aml` 하나만 들어 있고, DSDT 및 나머지 SSDT는 포함되지 않았습니다.
 
 포함된 `SSDT.aml`은 OEM Table ID가 `CB-01`이며 문자열에 UCSI/USB Type-C 장치와 메서드가 나타납니다. 현재 자료만으로 팬 제어 ACPI 메서드를 확인할 수 없습니다. 팬 제어 코드가 없다고 단정할 수는 없습니다.
+
+## 추가 확인: EC fan_mode 상태 읽기
+
+Linux 커널의 [Lenovo ideapad-laptop 구현](https://linux.googlesource.com/linux/kernel/git/torvalds/linux/%2B/482deed9dfa065cf3f68372dadac857541c7d504/drivers/platform/x86/ideapad-laptop.c)은 `VPCCMD_R_FAN=0x2B`로 fan_mode를 읽고 `VPCCMD_W_FAN=0x22`로 값을 기록합니다. 쓰기 가능한 숫자 상태는 0, 1, 2, 4이며 3은 거부됩니다. Linux 드라이버는 이 값을 RPM이나 PWM 퍼센트로 취급하지 않습니다.
+
+이 ThinkBook의 `AcpiVpc.sys`는 read IOCTL `0x831020C4`에서 selector 14를 EC 명령 `0x2B`로 변환합니다. 이전 실기기 출력 `Raw state value: 0`은 이에 따라 **fan_mode 코드 0**으로 해석할 수 있습니다. 이는 4단계 EC 모드 인터페이스가 존재할 가능성을 보여 주지만, Windows에서 `VPCCMD_W_FAN` 쓰기를 안전하게 호출하는 방법이나 각 상태의 실질적인 팬 동작은 아직 검증되지 않았습니다. 0~100% 수동 PWM 제어와는 별개의 기능입니다.
 
 ## 추가 분석: 2026-12-07 Lenovo 드라이버 덤프
 
@@ -95,7 +103,7 @@ Lenovo ACPI Virtual Power Controller의 EnergyDrv 읽기 전용 확인:
 
     py -3 .\tools\probe_energydrv.py
 
-이 명령은 장치 핸들 오픈 및 상태 조회(IOCTL 0x831020C4)만 수행하며 팬 모드 변경(IOCTL 0x831020C0)은 호출하지 않습니다. 반환되는 숫자는 RPM이나 퍼센트가 아니라 드라이버의 원시 상태 값입니다.
+이 명령은 장치 핸들 오픈 및 읽기 요청(IOCTL 0x831020C4, selector 14)만 수행합니다. 해당 selector는 EC `VPCCMD_R_FAN`(0x2B)로 매핑되므로 반환값은 숫자 fan_mode 코드이며 RPM이나 PWM 퍼센트가 아닙니다. 어떠한 쓰기 IOCTL도 호출하지 않습니다.
 
 현재 열관리 프로파일 조회 (읽기 전용):
 

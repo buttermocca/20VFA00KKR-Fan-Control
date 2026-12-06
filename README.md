@@ -154,6 +154,18 @@ Lenovo ACPI Virtual Power Controller의 EnergyDrv 읽기 전용 확인:
 
 이 검사는 DYTC GET 명령값 2만 전송해 현재 function/mode 필드를 읽습니다. SET 및 RESET 명령은 전송하지 않습니다. Linux 커널의 DYTC 필드 정의에 따라 function은 STD/CQL/MMC, mode는 Performance/Quiet/Balanced로 표시합니다. 출력이 Unknown이면 임의로 매핑하지 말고 원시값을 공유하십시오.
 
+## 임시 DYTC Performance 프로파일 시험
+
+실기기에서 확인된 현재 DYTC 상태는 `MMC (desk) / Quiet`입니다. 최신 Linux Lenovo 드라이버의 플랫폼 프로파일 구현은 이 function을 유지하면서 DYTC SET 명령으로 Performance 또는 Quiet을 설정하고, Balanced로 복귀할 때는 RESET 명령을 사용합니다. 이 프로젝트는 현재값이 정확히 MMC/Quiet일 때만 시험하도록 제한한 `tools/test_dytc_performance.py`를 추가했습니다.
+
+관리자 PowerShell에서 다음 명령을 실행하면 Performance 프로파일을 잠시 적용한 뒤 원래 Quiet으로 복구합니다.
+
+    py -3 .\\tools\\test_dytc_performance.py --test-performance --confirm
+
+기본 관찰 시간은 10초이며 `--seconds 1`부터 `--seconds 20`까지 지정할 수 있습니다. 사전 GET 결과가 MMC/Quiet(11/3)가 아니면 아무것도 변경하지 않습니다. Performance 명령 후 GET으로 MMC/Performance(11/2)를 확인하고, 시험 종료·Ctrl+C·일반 예외 경로에서 MMC/Quiet으로 복구한 뒤 GET으로 재확인합니다.
+
+이 시험은 DYTC 열관리 프로파일을 일시 전환할 뿐 팬 PWM/RPM을 직접 지정하지 않습니다. Performance 상태에서 팬 소음이나 풍량이 늘어나는지는 별도로 관찰해야 합니다. 전원 차단이나 강제 프로세스 종료 때 자동 복구는 보장되지 않습니다. Lenovo Vantage에서 모드를 동시에 바꾸지 마십시오. 이 스크립트는 아직 20VF 실기기에서 실행되지 않았습니다.
+
 Lenovo DYTC 기능/버전 조회 (읽기 전용):
 
     py -3 .\tools\probe_dytc.py

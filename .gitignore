@@ -3,3 +3,10 @@ __pycache__/
 .venv/
 venv/
 diagnostics.txt
+
+acpi_dump_20vf/
+ThinkBook_20VF_ACPI_*.zip
+ThinkBook_20VF_ACPI_Linux_*.tar.gz
+Lenovo_20VF_DriverDump_*/
+Lenovo_20VF_DriverDump_*.zip
+diagnostics-20vf.txt

@@ -1,6 +1,6 @@
-# ThinkBook 14 G2 ARE Fan Control
+# ThinkBook 14 G2 ARE Thermal Profile Control
 
-Windows 11용 단일 팬 수동 속도 제어 GUI입니다. 대상 기기는 Lenovo ThinkBook 14 G2 ARE, Machine Type 20VF (예: 20VFA00KKR)입니다.
+Windows 11용 Lenovo DYTC 열관리 프로파일 GUI입니다. 대상 기기는 Lenovo ThinkBook 14 G2 ARE, Machine Type 20VF (예: 20VFA00KKR)입니다. **현재 GUI는 0~100% PWM 또는 목표 RPM을 직접 설정하지 않고, 실기기에서 검증된 Quiet / Performance 열관리 프로파일을 전환합니다.**
 
 ## 현재 확인된 기기 상태 (20VF / FACN33WW V1.16)
 
@@ -98,29 +98,17 @@ NORMAL 후보 쓰기 시험에서 읽기값이 0으로 유지된 다음 단계�
 
 ## 구현 상태
 
-기존 WMI 기반 0~100% 팬 슬라이더는 이 모델에서 필수 WMI 클래스가 없어 작동하지 않습니다. EnergyDrv의 R_FAN 읽기, NORMAL 후보 쓰기 요청 처리는 확인됐고, FAST 후보 쓰기 13회 후에도 R_FAN 변화가 관찰되지 않았습니다. 반면 DYTC Quiet→Performance→Quiet 프로파일 전환은 실기기에서 검증됐습니다. 현재는 검증된 DYTC 프로파일 제어를 GUI에 통합하는 작업이 남아 있으며, PWM/목표 RPM 수동 제어는 미확인입니다. 따라서 이 저장소를 완성된 0~100% 팬 제어 프로그램으로 간주하지 마십시오.
+기존 WMI 기반 0~100% 팬 슬라이더는 이 모델에서 필수 WMI 클래스가 없어 작동하지 않습니다. EnergyDrv의 R_FAN 읽기와 NORMAL 후보 쓰기 요청은 처리됐지만 FAST 후보 쓰기 13회 후에도 R_FAN 변화가 관찰되지 않았습니다. 반면 DYTC Quiet→Performance→Quiet 프로파일 전환은 실기기에서 확인됐고, 메인 GUI에 Quiet/Performance 프로파일 선택 기능을 통합했습니다. PWM/목표 RPM 수동 팬 제어는 미확인입니다.
 
-현재 후속 작업은 DYTC 프로파일 GUI 통합과 Balanced 프로파일 검증입니다. EC FAST 반복 시험은 R_FAN 값 변화가 없었으므로 재실행하지 않습니다. 이후 Ubuntu Live USB에서 전체 DSDT/SSDT를 확보해 직접 PWM 제어 메서드가 있는지도 분석합니다.
+현재 메인 `fan_control.py`는 DYTC QUERY/GET으로 현재 프로파일을 읽고, MMC function 상태에서 검증된 Quiet 또는 Performance 명령을 전송한 후 GET으로 결과를 재확인합니다. 변경 오류가 발생하면 직전의 Quiet/Performance 상태로 복구를 시도합니다. 관리자 권한이 없으면 읽기 전용으로 동작합니다. Balanced는 RESET 동작의 실기기 검증 전까지 GUI에서 변경할 수 없습니다.
+
+현재 후속 작업은 Balanced RESET 프로파일 검증과 Ubuntu Live USB에서 전체 DSDT/SSDT를 확보해 직접 팬 제어 메서드가 있는지 분석하는 것입니다. EC FAST 반복 시험은 R_FAN 값 변화가 없었으므로 재실행하지 않습니다.
 
 ## 중요한 하드웨어 제한
 
-현재 ThinkBook 20VF에서는 EnergyDrv 읽기 성공, DYTC QUERY/GET 성공, NORMAL 후보 쓰기 요청 성공 및 사후 R_FAN 값 유지가 확인됐습니다. FAST 모드의 실기기 반응, EC 모드별 팬 동작, PWM/목표 RPM 쓰기는 아직 검증되지 않았습니다. GUI 슬라이더를 0~100% 실제 PWM 제어로 간주하지 마십시오.
+현재 ThinkBook 20VF에서는 DYTC QUERY/GET 성공과 Quiet→Performance→Quiet 전환 및 복귀가 실기기에서 검증됐습니다. EC FAST 후보 요청에서는 R_FAN 상태값 변화가 관찰되지 않았고, RPM/PWM 직접 제어는 아직 확인되지 않았습니다.
 
-이 프로젝트는 임의의 EC 주소, 미확인 WMI 명령, undocumented IOCTL을 시험 삼아 쓰지 않습니다. 하드웨어에서 실제로 지원된다고 확인된 기능만 별도 백엔드로 추가합니다.
-
-**0%는 팬 끄기가 아닙니다.** 팬을 완전히 정지시키는 명령은 제공하지 않습니다. 낮은 목표 RPM은 냉각 성능을 저하시킬 수 있으므로 온도와 부하를 확인하면서 사용하십시오. Lenovo Vantage의 열 관리 모드와 BIOS/EC 보호 동작이 수동 목표에 영향을 줄 수도 있습니다.
-
-감시 프로세스는 앱 프로세스가 종료되면 자동 모드 복원을 시도합니다. 강제 종료, Windows 종료, 절전/복귀, WMI 서비스 오류 등 모든 상황에서 복원이 보장되는 것은 아닙니다. 앱을 장시간 실행하지 않을 때는 자동 모드를 사용하십시오.
-
-## 실행
-
-1. Windows 11 x64에 Python 3.10 이상 설치
-2. 저장소를 다운로드하거나 복제
-3. run_as_admin.bat 실행
-4. UAC 권한 요청 승인
-5. 자동으로 하드웨어 지원 여부를 확인한 뒤, 지원되는 경우에만 조절
-
-외부 Python 패키지는 필요하지 않습니다. GUI는 Tkinter, WMI 호출은 Windows PowerShell 5.1의 WMI API를 사용합니다. RPM 환산 로직의 단위 테스트는 `py -3 -m unittest discover -s tests`로 실행할 수 있습니다.
+이 프로젝트는 임의 EC 주소, 미확인 WMI 명령, 팬 PWM을 직접 조절한다고 입증되지 않은 IOCTL을 사용하지 않습니다. 프로파일 변경은 Lenovo 펌웨어의 열관리 정책에 따라 팬과 CPU 전력/성능 동작을 함께 바꿀 수 있습니다. 앱은 팬 RPM을 측정하지 않습니다. 전원 차단이나 강제 종료 시점에 프로파일 복구를 보장하지 않으므로, 현재 선택한 프로파일은 앱을 닫아도 유지됩니다. 필요하면 GUI 또는 Lenovo Vantage에서 Quiet으로 되돌리십시오.
 
 ## 추가 진단
 

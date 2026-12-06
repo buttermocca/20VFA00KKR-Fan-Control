@@ -41,11 +41,17 @@
 
 따라서 이 요청은 팬 듀티를 직접 쓰는 PWM 인터페이스가 아니라 Lenovo DYTC(Dynamic Thermal Control) ACPI 경로입니다. Linux 커널의 Lenovo 플랫폼 프로파일 구현도 DYTC 명령을 기능/모드 설정 및 현재 모드 조회 용도로 정의합니다. 실제 20VF에서 어떤 프로파일 값이 유효한지는 별도 펌웨어 검증이 필요합니다.
 
-### 2.4 IOCTL 0x83102140 — ITHC
+### 2.4 IOCTL 0x83102138 — ITHC
 
-이 분기는 4바이트 입력과 최소 0x53바이트 출력 버퍼를 요구합니다. 내부 ACPI 평가 요청에 `ITHC` 메서드 이름과 입력 정수를 전달합니다.
+이 분기는 4바이트 입력과 최소 0x53바이트 출력 버퍼를 요구합니다. 내부 ACPI 평가 요청에 `ITHC` 메서드 이름과 입력 정수를 전달합니다. 즉 ACPIVPC 드라이버에는 별도의 ITHC ACPI 요청 경로가 포함되어 있습니다.
 
-같은 버전의 `LNBITSSvc.exe`에는 `ITHC DeviceIoControl input/output`, `ITHC Method error`, `CB ITHC GetTemp error` 등의 로그 문자열이 있고, 실제로 IOCTL 0x83102140을 호출하는 코드가 확인됩니다. 따라서 ITS 서비스의 ITHC 사용은 온도 데이터 취득 경로와 연결된 정황이 강합니다. 이것을 팬 속도 쓰기 기능으로 해석하지 않습니다.
+`LNBITSSvc.exe`에는 `ITHC DeviceIoControl input/output`, `ITHC Method error`, `CB ITHC GetTemp error` 로그 문자열이 나타납니다. 다만 서비스 바이너리에서 확인된 IOCTL 상수는 `0x8310213C`와 `0x83102140`이며, `0x83102138`을 직접 호출하는 코드 연결은 확인하지 못했습니다. 따라서 ITHC가 이 서비스의 온도 취득에 실제로 사용되는지는 아직 확정하지 않습니다. ITHC 요청 자체도 팬 속도 쓰기 기능으로 해석할 근거는 없습니다.
+
+### 2.5 IOCTL 0x83102140 — SMTF (목적 미확인)
+
+이것은 ITHC와 별개의 IOCTL 분기입니다. 4바이트 입력과 4바이트 출력 버퍼를 요구하며, ACPI 평가 요청에 전달하는 메서드 식별자는 리틀엔디언 바이트 기준 `SMTF`로 확인됩니다. 이 메서드의 기능적 의미와 입력값 정의는 현재 자료만으로 확인되지 않았습니다.
+
+`LNBITSSvc.exe`는 `0x83102140`을 호출하는 코드 경로를 포함하지만, 이 사실만으로 해당 요청이 팬 제어 또는 온도 취득용이라고 단정하지 않습니다. 추가 AML 및 펌웨어 분석 전까지 미분류 ACPI 요청으로 취급합니다.
 
 ## 3. LITSSVC의 역할에 대한 정황
 
@@ -57,7 +63,7 @@
 - `AcpiVpc`
 - `ITHC GetTemp`
 
-바이너리는 0x8310213C(DYTC)와 0x83102140(ITHC) IOCTL 사용 코드를 포함합니다. 따라서 ITS 서비스가 열관리 모드 전환과 온도 취득을 다룬다는 정황은 확인됩니다. 하지만 이것은 서비스가 팬 PWM 레지스터를 직접 설정한다는 증거가 아닙니다.
+바이너리는 0x8310213C(DYTC) 및 0x83102140(SMTF ACPI 메서드) 호출 경로를 포함합니다. 또한 ITHC 관련 로그 문자열이 있지만, 서비스 바이너리에서 드라이버의 0x83102138 ITHC 분기를 직접 호출하는 연결은 아직 확인되지 않았습니다. ITS 서비스가 DYTC를 통한 열관리 모드 선택을 다룬다는 점은 코드로 확인되지만, 팬 PWM 레지스터를 직접 설정한다는 증거는 아닙니다.
 
 Lenovo의 Intelligent Cooling 안내도 Quiet/Balanced/Performance 모드를 팬 동작과 성능을 함께 조정하는 열관리 프리셋으로 설명합니다. 프리셋 선택과 0~100% 수동 팬 제어는 구분해야 합니다.
 
@@ -75,7 +81,7 @@ Lenovo의 Intelligent Cooling 안내도 Quiet/Balanced/Performance 모드를 팬
 ## 5. 현재 결론
 
 1. 이 노트북에서 ACPIVPC/EnergyDrv는 실제로 설치되어 동작하며, 상태 조회 요청도 응답합니다.
-2. Lenovo ITS 서비스에는 DYTC 모드 설정 및 ITHC 온도 취득 코드가 들어 있습니다.
+2. Lenovo ITS 서비스에는 DYTC 모드 설정 및 SMTF ACPI 요청 코드가 들어 있습니다. ACPIVPC에는 별도로 ITHC 요청 분기가 있지만, 서비스의 호출 여부는 아직 확인되지 않았습니다.
 3. DYTC는 열관리/플랫폼 프로파일 인터페이스이며 직접적인 0~100% PWM 명령으로 확인되지 않았습니다.
 4. 공개된 EnergyDrv 팬 제어 예제의 Dust Removal 사이클은 요청한 연속 수동 속도 제어에 해당하지 않습니다.
 5. SuperIO는 저수준 I/O 쓰기 기능을 포함하지만, 현재 팬 제어에 사용할 수 있다는 근거가 없습니다.

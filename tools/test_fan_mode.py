@@ -86,11 +86,11 @@ def open_device(desired_access: int):
     if handle == invalid_handle:
         raise win_error(f"Cannot open {DEVICE_PATH}")
 
-    return handle, device_io_control, close_handle
+    return kernel32, handle, device_io_control, close_handle
 
 
 def read_fan_mode() -> int:
-    handle, device_io_control, close_handle = open_device(GENERIC_READ)
+    kernel32, handle, device_io_control, close_handle = open_device(GENERIC_READ)
     try:
         return _read_fan_mode(device_io_control, handle)
     finally:
@@ -120,7 +120,7 @@ def _read_fan_mode(device_io_control, handle) -> int:
 
 
 def write_fan_mode(value: int) -> None:
-    handle, device_io_control, close_handle = open_device(GENERIC_WRITE)
+    kernel32, handle, device_io_control, close_handle = open_device(GENERIC_WRITE)
     try:
         _write_fan_mode(device_io_control, handle, value)
     finally:

@@ -6,6 +6,8 @@ $computer = Get-WmiObject -Class Win32_ComputerSystem
 $bios = Get-WmiObject -Class Win32_BIOS
 Write-Output ("Manufacturer : {0}" -f $computer.Manufacturer)
 Write-Output ("Model        : {0}" -f $computer.Model)
+Write-Output ("System SKU   : {0}" -f $computer.SystemSKUNumber)
+Write-Output ("Family       : {0}" -f $computer.SystemFamily)
 Write-Output ("BIOS         : {0}" -f $bios.SMBIOSBIOSVersion)
 
 Write-Output ""

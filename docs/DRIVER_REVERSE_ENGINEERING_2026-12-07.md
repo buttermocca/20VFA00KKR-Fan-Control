@@ -100,7 +100,17 @@ Linux 커널의 구현도 `VPCCMD_W_FAN=0x22`를 fan_mode 쓰기 명령으로 �
 
 참고: [Linux ideapad-laptop fan_mode 구현](https://linux.googlesource.com/linux/kernel/git/torvalds/linux/%2B/482deed9dfa065cf3f68372dadac857541c7d504/drivers/platform/x86/ideapad-laptop.c) — `VPCCMD_R_FAN/W_FAN`, `fan_mode_show/store`, `ideapad_check_features` 참조.
 
-## 6. NORMAL 쓰기 후보의 실기기 결과 (2026-12-07)
+
+
+## 5.1 중요 정정: Linux fan_mode ABI와 기존 시험기 명칭
+
+Linux 커널의 공식 ABI 문서는 `fan_mode` 값을 다음과 같이 명시합니다: `0=Super Silent Mode`, `1=Standard Mode`, `2=Dust Cleaning`, `4=Efficient Thermal Dissipation Mode`. 이 정의는 [Linux kernel ABI 문서](https://android.googlesource.com/kernel/common/+/dce5b0bdeec61bdbee56121ceb1d014151d5cab1/Documentation/ABI/testing/sysfs-platform-ideapad-laptop)에 기록돼 있습니다.
+
+따라서 이전 테스트 스크립트가 공개 FanControl 플러그인의 내부 enum을 따라 `mode=0`을 NORMAL, `mode=1`을 FAST라고 표시한 것은 하드웨어 ABI의 실제 모드 명칭으로 사용하면 안 됩니다. 해당 플러그인은 먼저 0을 써서 기준값을 저장한 뒤 읽기값이 기준값과 다른지를 NORMAL/FAST로 분류합니다. 이는 공식 ABI 이름과 일치한다고 보장되지 않습니다.
+
+이 ThinkBook에서 R_FAN은 시험 전부터 0이었고, mode 0 재전송 후에도 0이었습니다. mode 1을 13회 쓴 과거 시험도 R_FAN은 계속 0이었습니다. 그러므로 이 결과로는 모드 변경, 팬 RPM 변경, PWM 제어를 입증할 수 없습니다. 과거 스크립트의 NORMAL/FAST 명칭은 정정하며, 동일한 쓰기/펄스 시험은 반복하지 않습니다.
+
+## 6. 과거 mode 0 쓰기 시험의 실기기 결과 (2026-12-07)
 
 사용자가 `tools/test_fan_mode.py --set-normal --confirm`를 실행했습니다.
 
@@ -112,7 +122,7 @@ Linux 커널의 구현도 `VPCCMD_W_FAN=0x22`를 fan_mode 쓰기 명령으로 �
 
 이 결과는 드라이버가 NORMAL 후보 쓰기 요청을 받아들였고, EC 읽기값이 0으로 유지됐음을 보여 줍니다. 그러나 쓰기 전 값도 0이었기 때문에 팬 회전이 변했는지, 이 값이 실제 하드웨어에서 NORMAL을 의미하는지까지는 입증하지 못합니다.
 
-## 7. 제한된 FAST 펄스 시험기
+## 7. 과거 mode 1 반복 쓰기 시험기
 
 `tools/test_fast_pulse.py`는 공개 플러그인의 FAST 후보값 1을 사용하되, 실행 시간과 쓰기 반복 횟수를 제한하고 항상 NORMAL 후보값 0으로 복귀를 시도하도록 구성했습니다.
 

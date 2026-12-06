@@ -161,7 +161,22 @@ Linux 커널의 구현도 `VPCCMD_W_FAN=0x22`를 fan_mode 쓰기 명령으로 �
 6. DYTC 및 EC fan_mode는 열관리 프로파일/불연속 모드 인터페이스이며 직접적인 0~100% PWM 명령으로 확인된 것이 아닙니다.
 7. SuperIO는 저수준 I/O 쓰기 기능을 포함하지만, 현재 팬 제어에 사용할 수 있다는 근거가 없습니다.
 
-## 10. Linux upstream 구현과 추가 검증 경로
+## 10. DYTC Performance 전환 실기기 결과 (2026-12-07)
+
+사용자가 `tools/test_dytc_performance.py --test-performance --confirm`을 실행했습니다.
+
+- 사전 GET: `0x08003B01` → function 11 (MMC), mode 3 (Quiet)
+- Performance SET 요청: `0x0012B001`
+- SET 이후 GET: `0x08002B01` → function 11 (MMC), mode 2 (Performance)
+- Quiet 복귀 요청: `0x0013B001`
+- 복귀 이후 GET: `0x08003B01` → function 11 (MMC), mode 3 (Quiet)
+- 복귀 검증: PASS
+
+이것은 ThinkBook 20VF / FACN33WW V1.16에서 Windows `EnergyDrv`를 통해 DYTC 열관리 프로파일이 실제로 변경되고 원래 상태로 복귀했음을 확인한 결과입니다. DYTC GET 응답이 SET 이후 실제 모드 필드를 변경했으므로, 단순 IOCTL 수락만 확인된 것은 아닙니다.
+
+다만 이 로그는 팬 RPM, PWM duty 또는 팬의 물리적 소음/풍량 변화를 측정하지 않았습니다. 확정된 기능은 Quiet/Performance 열관리 프로파일 전환이며, 수동 팬 속도 제어는 아닙니다.
+
+## 11. Linux upstream 구현과 추가 검증 경로
 
 현재 upstream Linux `ideapad-laptop.c`는 초기화 중 `read_ec_data(handle, VPCCMD_R_FAN, &val)` 호출이 성공하면 `priv->features.fan_mode = true`로 표시하고 sysfs `fan_mode` 속성을 노출합니다. 이 ThinkBook Windows 진단에서는 대응되는 `R_FAN` 읽기가 성공하므로 Linux 드라이버가 같은 EC 프로토콜을 사용할 수 있을 가능성이 있습니다. 다만 실제 ThinkBook 20VF의 Linux 부팅 및 sysfs 노출 여부는 아직 시험하지 않았습니다.
 
@@ -171,13 +186,13 @@ Linux 커널의 구현도 `VPCCMD_W_FAN=0x22`를 fan_mode 쓰기 명령으로 �
 - Quiet: `DYTC_SET_COMMAND(MMC=11, mode=3, on=1) = 0x0013B001`
 - Balanced: `DYTC_CMD_RESET = 0x000001FF`
 
-사용자 실기기 GET은 MMC/Quiet(11/3)를 반환했으므로, `tools/test_dytc_performance.py`를 추가해 현재 상태가 정확히 MMC/Quiet일 때만 Performance를 짧게 설정하고 원래 Quiet으로 복구하도록 했습니다. 이 시험은 PWM 또는 RPM 설정이 아니라 Lenovo DYTC 열관리 프로파일을 통한 자동 냉각 동작 확인입니다. 아직 실기기 실행 전입니다.
+사용자 실기기 GET은 MMC/Quiet(11/3)를 반환했습니다. `tools/test_dytc_performance.py`는 해당 상태에서 Performance를 설정하고 원래 Quiet으로 복구하도록 했으며, 2026-12-07 실기기 시험에서 GET 상태가 Quiet→Performance→Quiet으로 바뀌는 것을 확인했습니다. 이 시험은 PWM 또는 RPM 설정이 아니라 Lenovo DYTC 열관리 프로파일을 통한 자동 냉각 동작 확인입니다.
 
 upstream 소스는 ThinkBook 2024년 이후 일부 모델에서 EC를 지나치게 자주 폴링하면 EC 상태기계가 깨져 강제 종료가 발생할 수 있다고 경고합니다. 사용자 20VF는 2020 세대 모델이므로 해당 경고의 예시 세대와는 다르지만, 반복적인 고빈도 EC 요청을 피하고 필요한 경우에만 짧게 검사합니다.
 
 참고: [upstream ideapad-laptop.c](https://github.com/torvalds/linux/blob/master/drivers/platform/x86/lenovo/ideapad-laptop.c) — `ideapad_check_features`, `fan_mode_show/store`, `dytc_profile_set`, EC polling 주의 주석.
 
-## 11. 다음 조사
+## 12. 다음 조사
 
 다음 단계는 (1) 사용자가 FAST 펄스 중 실제 팬 소음/풍량 상승을 관찰했는지 구분하고, (2) Ubuntu Live USB에서 DSDT 및 모든 SSDT를 확보해 이 모델의 실제 fan-mode ACPI/EC 메서드를 확인하는 것입니다. 같은 FAST 반복 시험을 다시 수행하거나 상태 2/4를 임의로 쓰지 않습니다. 최신 Linux Lenovo 드라이버는 R_FAN(0x2B) 읽기가 성공하면 fan_mode 기능을 노출하지만, 이 기능이 노출된다는 사실은 W_FAN 쓰기가 펌웨어에서 실질적인 동작을 한다는 보증이 아닙니다.
 

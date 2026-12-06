@@ -1,90 +1,136 @@
 $ErrorActionPreference = "Continue"
 $ProgressPreference = "SilentlyContinue"
 
-Write-Output "=== ThinkBook Fan Control: read-only WMI diagnostics ==="
-$computer = Get-WmiObject -Class Win32_ComputerSystem
-$bios = Get-WmiObject -Class Win32_BIOS
+function Write-Section([string]$Title) {
+    Write-Output ""
+    Write-Output ("=== {0} ===" -f $Title)
+}
+
+Write-Output "ThinkBook 14 G2 ARE / 20VF read-only diagnostics"
+$computer = Get-CimInstance -ClassName Win32_ComputerSystem
+$bios = Get-CimInstance -ClassName Win32_BIOS
 Write-Output ("Manufacturer : {0}" -f $computer.Manufacturer)
 Write-Output ("Model        : {0}" -f $computer.Model)
 Write-Output ("System SKU   : {0}" -f $computer.SystemSKUNumber)
 Write-Output ("Family       : {0}" -f $computer.SystemFamily)
 Write-Output ("BIOS         : {0}" -f $bios.SMBIOSBIOSVersion)
 
-Write-Output ""
-Write-Output "=== Lenovo WMI classes ==="
-Get-WmiObject -Namespace "root\WMI" -List |
-    Where-Object { $_.Name -like "LENOVO_*" } |
-    Select-Object -ExpandProperty Name |
-    Sort-Object |
-    ForEach-Object { Write-Output $_ }
-
-Write-Output ""
-Write-Output "=== LENOVO_OTHER_METHOD methods ==="
+Write-Section "root\WMI Lenovo-related classes and method signatures"
 try {
-    $methodClass = Get-WmiObject -Namespace "root\WMI" -List -Class "LENOVO_OTHER_METHOD"
-    $methodClass.Methods | ForEach-Object {
-        Write-Output ("{0} | In: {1} | Out: {2}" -f $_.Name, $_.InParameters, $_.OutParameters)
+    $classes = @(Get-CimClass -Namespace "root/WMI" | Where-Object { $_.CimClassName -match "LENOVO|Lenovo" })
+    if ($classes.Count -eq 0) {
+        Write-Output "No Lenovo-named CIM classes found in root/WMI."
     }
-}
-catch {
-    Write-Output ("LENOVO_OTHER_METHOD unavailable: {0}" -f $_.Exception.Message)
-}
 
-Write-Output ""
-Write-Output "=== Fan 1 capability (ID 0x04030001) ==="
-try {
-    $fanId = [uint32]0x04030001
-    $capRows = @(Get-WmiObject -Namespace "root\WMI" -Class "LENOVO_CAPABILITY_DATA_00" | Where-Object { [uint32]$_.IDs -eq $fanId })
-    if ($capRows.Count -eq 0) {
-        Write-Output "No Fan 1 capability row"
-    }
-    else {
-        $capRows | Select-Object IDs, Capability, DefaultValue | Format-List | Out-String | Write-Output
-        $flags = [uint32]$capRows[0].Capability
-        Write-Output ("Valid/Get/Set flags: 0x{0:X8} (expected low bits 0x7)" -f $flags)
-    }
-}
-catch {
-    Write-Output ("Capability data unavailable: {0}" -f $_.Exception.Message)
-}
+    foreach ($class in $classes) {
+        $guid = "(GUID qualifier not exposed)"
+        try {
+            $guidQualifier = $class.CimClassQualifiers | Where-Object { $_.Name -ieq "Guid" } | Select-Object -First 1
+            if ($guidQualifier) { $guid = [string]$guidQualifier.Value }
+        } catch {}
+        Write-Output ("CLASS: {0}  GUID: {1}" -f $class.CimClassName, $guid)
 
-Write-Output ""
-Write-Output "=== Fan test RPM data ==="
-try {
-    $fanRows = @(Get-WmiObject -Namespace "root\WMI" -Class "LENOVO_FAN_TEST_DATA")
-    if ($fanRows.Count -eq 0) {
-        Write-Output "LENOVO_FAN_TEST_DATA unavailable"
-    }
-    else {
-        foreach ($row in $fanRows) {
-            Write-Output ("NumOfFans: {0}" -f $row.NumOfFans)
-            Write-Output ("FanId: {0}" -f (@($row.FanId) -join ", "))
-            Write-Output ("FanMinSpeed: {0}" -f (@($row.FanMinSpeed) -join ", "))
-            Write-Output ("FanMaxSpeed: {0}" -f (@($row.FanMaxSpeed) -join ", "))
+        foreach ($method in @($class.CimClassMethods)) {
+            $parameters = @()
+            try {
+                foreach ($parameter in @($method.Parameters)) {
+                    $parameters += ("{0}:{1}" -f $parameter.Name, $parameter.CimType)
+                }
+            } catch {}
+            Write-Output ("  METHOD: {0} ({1})" -f $method.Name, ($parameters -join ", "))
+        }
+
+        if ($class.CimClassName -eq "LENOVO_UTILITY_DATA") {
+            try {
+                $instances = @(Get-CimInstance -Namespace "root/WMI" -ClassName "LENOVO_UTILITY_DATA")
+                Write-Output ("  INSTANCE COUNT: {0}" -f $instances.Count)
+                foreach ($instance in $instances) {
+                    Write-Output ("  Active: {0}" -f $instance.Active)
+                }
+            } catch {
+                Write-Output ("  Instance query failed: {0}" -f $_.Exception.Message)
+            }
         }
     }
 }
 catch {
-    Write-Output ("Fan test data unavailable: {0}" -f $_.Exception.Message)
+    Write-Output ("CIM class enumeration failed: {0}" -f $_.Exception.Message)
 }
 
-Write-Output ""
-Write-Output "=== Read-only current RPM query ==="
+Write-Section "known Lenovo fan WMI interfaces (presence only; no methods invoked)"
+$fanClassNames = @(
+    "LENOVO_OTHER_METHOD",
+    "LENOVO_CAPABILITY_DATA_00",
+    "LENOVO_FAN_TEST_DATA",
+    "LENOVO_FAN_METHOD",
+    "LENOVO_FAN_TABLE_DATA",
+    "LENOVO_GAMEZONE_DATA",
+    "LENOVO_UTILITY_DATA"
+)
+foreach ($name in $fanClassNames) {
+    $found = $false
+    try {
+        $null = Get-CimClass -Namespace "root/WMI" -ClassName $name -ErrorAction Stop
+        $found = $true
+    } catch {}
+    Write-Output ("{0}: {1}" -f $name, $(if ($found) { "PRESENT" } else { "not present" }))
+}
+
+Write-Section "Lenovo / ACPI / thermal / fan Plug and Play devices"
 try {
-    $other = @(Get-WmiObject -Namespace "root\WMI" -Class "LENOVO_OTHER_METHOD")
-    if ($other.Count -eq 0) {
-        Write-Output "LENOVO_OTHER_METHOD has no instances"
-    }
-    else {
-        $inputParameters = $other[0].GetMethodParameters("GetFeatureValue")
-        $inputParameters.IDs = [uint32]0x04030001
-        $current = $other[0].InvokeMethod("GetFeatureValue", $inputParameters, $null)
-        Write-Output ("GetFeatureValue(0x04030001): {0}" -f $current)
-    }
+    Get-CimInstance -ClassName Win32_PnPEntity |
+        Where-Object { $_.Name -match "Lenovo|ACPI|thermal|fan|power management|hotkey|ENE|KB9022" } |
+        Sort-Object Name |
+        Select-Object -First 100 Name, PNPClass, Manufacturer, Status |
+        Format-Table -AutoSize | Out-String -Width 220 | Write-Output
+} catch {
+    Write-Output ("PnP query failed: {0}" -f $_.Exception.Message)
 }
-catch {
-    Write-Output ("GetFeatureValue failed: {0}" -f $_.Exception.Message)
+
+Write-Section "Lenovo / thermal / fan related system drivers"
+try {
+    Get-CimInstance -ClassName Win32_SystemDriver |
+        Where-Object { $_.Name -match "Lenovo|thermal|fan|ACPI|ENE|KB9022" -or $_.DisplayName -match "Lenovo|thermal|fan|ACPI|ENE|KB9022" } |
+        Sort-Object Name |
+        Select-Object Name, DisplayName, State, StartMode, PathName |
+        Format-Table -AutoSize | Out-String -Width 240 | Write-Output
+} catch {
+    Write-Output ("Driver query failed: {0}" -f $_.Exception.Message)
+}
+
+Write-Section "Lenovo / thermal / fan related services"
+try {
+    Get-CimInstance -ClassName Win32_Service |
+        Where-Object { $_.Name -match "Lenovo|thermal|fan|Vantage|ImController" -or $_.DisplayName -match "Lenovo|thermal|fan|Vantage|Intelligent Thermal" } |
+        Sort-Object Name |
+        Select-Object Name, DisplayName, State, StartMode |
+        Format-Table -AutoSize | Out-String -Width 220 | Write-Output
+} catch {
+    Write-Output ("Service query failed: {0}" -f $_.Exception.Message)
+}
+
+Write-Section "standard Win32_Fan sensors (read only)"
+try {
+    $fans = @(Get-CimInstance -ClassName Win32_Fan)
+    if ($fans.Count -eq 0) { Write-Output "Win32_Fan returned no instances." }
+    else { $fans | Select-Object Name, Status, DesiredSpeed, VariableSpeed | Format-List | Out-String | Write-Output }
+} catch {
+    Write-Output ("Win32_Fan query failed: {0}" -f $_.Exception.Message)
+}
+
+Write-Section "ACPI thermal zones (read only)"
+try {
+    $zones = @(Get-CimInstance -Namespace "root/WMI" -ClassName "MSAcpi_ThermalZoneTemperature")
+    if ($zones.Count -eq 0) { Write-Output "No MSAcpi_ThermalZoneTemperature instances." }
+    else {
+        foreach ($zone in $zones) {
+            $celsius = [math]::Round(($zone.CurrentTemperature / 10.0) - 273.15, 1)
+            Write-Output ("Instance={0}  Current={1} C  Critical={2}" -f $zone.InstanceName, $celsius, $zone.CriticalTripPoint)
+        }
+    }
+} catch {
+    Write-Output ("Thermal-zone query failed: {0}" -f $_.Exception.Message)
 }
 
 Write-Output ""
-Write-Output "Diagnostics complete. No fan settings were changed."
+Write-Output "Diagnostic complete. No WMI method, EC register, or fan setting was written."

@@ -100,15 +100,15 @@ NORMAL 후보 쓰기 시험에서 읽기값이 0으로 유지된 다음 단계�
 
 기존 WMI 기반 0~100% 팬 슬라이더는 이 모델에서 필수 WMI 클래스가 없어 작동하지 않습니다. EnergyDrv의 R_FAN 읽기와 NORMAL 후보 쓰기 요청은 처리됐지만 FAST 후보 쓰기 13회 후에도 R_FAN 변화가 관찰되지 않았습니다. 반면 DYTC Quiet→Performance→Quiet 프로파일 전환은 실기기에서 확인됐고, 메인 GUI에 Quiet/Performance 프로파일 선택 기능을 통합했습니다. PWM/목표 RPM 수동 팬 제어는 미확인입니다.
 
-현재 메인 `fan_control.py`는 DYTC QUERY/GET으로 현재 프로파일을 읽고, MMC function 상태에서 검증된 Quiet 또는 Performance 명령을 전송한 후 GET으로 결과를 재확인합니다. 변경 오류가 발생하면 직전의 Quiet/Performance 상태로 복구를 시도합니다. 관리자 권한이 없으면 읽기 전용으로 동작합니다. Balanced는 RESET 동작의 실기기 검증 전까지 GUI에서 변경할 수 없습니다.
+현재 메인 `fan_control.py`는 DYTC QUERY/GET으로 현재 프로파일을 읽고, 검증된 Quiet / Performance / Balanced 상태에 맞는 SET 또는 RESET을 전송한 뒤 GET으로 결과를 재확인합니다. 변경 오류가 발생하면 직전의 검증된 프로파일로 복구를 시도합니다. 관리자 권한이 없으면 읽기 전용으로 동작합니다.
 
-현재 후속 작업은 Balanced RESET 프로파일 검증과 Ubuntu Live USB에서 전체 DSDT/SSDT를 확보해 직접 팬 제어 메서드가 있는지 분석하는 것입니다. EC FAST 반복 시험은 R_FAN 값 변화가 없었으므로 재실행하지 않습니다.
+현재 후속 작업은 DYTC 프로파일 세 가지의 GUI 상태 표시를 확인하고, Ubuntu Live USB에서 전체 DSDT/SSDT를 확보해 직접 팬 제어 메서드가 있는지 분석하는 것입니다. EC FAST 반복 시험은 R_FAN 값 변화가 없었으므로 재실행하지 않습니다.
 
 ## 중요한 하드웨어 제한
 
-현재 ThinkBook 20VF에서는 DYTC QUERY/GET 성공과 Quiet→Performance→Quiet 전환 및 복귀가 실기기에서 검증됐습니다. EC FAST 후보 요청에서는 R_FAN 상태값 변화가 관찰되지 않았고, RPM/PWM 직접 제어는 아직 확인되지 않았습니다.
+현재 ThinkBook 20VF에서는 DYTC QUERY/GET 성공과 Quiet→Performance→Quiet 전환, RESET을 통한 Balanced 진입, Quiet 복귀가 실기기에서 확인됐습니다. EC FAST 후보 요청에서는 R_FAN 상태값 변화가 관찰되지 않았고, RPM/PWM 직접 제어는 아직 확인되지 않았습니다.
 
-이 프로젝트는 임의 EC 주소, 미확인 WMI 명령, 팬 PWM을 직접 조절한다고 입증되지 않은 IOCTL을 사용하지 않습니다. 프로파일 변경은 Lenovo 펌웨어의 열관리 정책에 따라 팬과 CPU 전력/성능 동작을 함께 바꿀 수 있습니다. 앱은 팬 RPM을 측정하지 않습니다. 전원 차단이나 강제 종료 시점에 프로파일 복구를 보장하지 않으므로, 현재 선택한 프로파일은 앱을 닫아도 유지됩니다. 필요하면 GUI 또는 Lenovo Vantage에서 Quiet으로 되돌리십시오.
+이 프로젝트는 임의 EC 주소, 미확인 WMI 명령, 팬 PWM을 직접 조절한다고 입증되지 않은 IOCTL을 사용하지 않습니다. 프로파일 변경은 Lenovo 펌웨어의 열관리 정책에 따라 팬과 CPU 전력/성능 동작을 함께 바꿀 수 있습니다. 앱은 팬 RPM을 측정하지 않습니다. 전원 차단이나 강제 종료 시점에 프로파일 복구를 보장하지 않으므로, 현재 선택한 프로파일은 앱을 닫아도 유지됩니다. 필요하면 GUI 또는 Lenovo Vantage에서 Quiet, Balanced, Performance 중 원하는 프로파일로 되돌리십시오.
 
 ## 실행
 
@@ -191,17 +191,25 @@ Lenovo ACPI Virtual Power Controller의 EnergyDrv 읽기 전용 확인:
 
 이 시험은 DYTC 열관리 프로파일을 일시 전환할 뿐 팬 PWM/RPM을 직접 지정하지 않습니다. Performance 상태에서 팬 소음이나 풍량이 늘어나는지는 별도로 관찰해야 합니다. 전원 차단이나 강제 프로세스 종료 때 자동 복구는 보장되지 않습니다. Lenovo Vantage에서 모드를 동시에 바꾸지 마십시오. 2026-12-07 실기기에서 Quiet→Performance→Quiet 전환과 Quiet 복귀 검증 PASS를 확인했습니다.
 
-## DYTC Balanced 기본 프로파일 확인
+## DYTC Balanced 프로파일 실기기 확인
 
-Linux Lenovo 드라이버는 Balanced를 DYTC RESET 명령(`0x1FF`)으로 복원합니다. Balanced 명령이 이 20VF 펌웨어에서 어떤 상태값을 반환하는지 확인하기 위해 `tools/test_dytc_balanced.py`를 추가했습니다.
+Linux upstream Lenovo 드라이버는 Balanced 기본 모드를 `DYTC_MODE_BALANCE=0xF`로 정의하고, RESET 요청(`0x1FF`)으로 기본 프로파일에 복귀합니다. 이때 GET의 function 필드는 `STD=0`, mode 필드는 `15`로 반환됩니다. Balanced가 MMC function(11)을 유지하는 것은 아니므로 function/mode 쌍을 구분해 판독해야 합니다. [Linux upstream 구현](https://github.com/torvalds/linux/blob/d14d00a5fea1ee2540be6a2238314b7ba1e41f86/drivers/platform/x86/lenovo/ideapad-laptop.c)
 
-관리자 PowerShell에서 실행:
+사용자가 실행한 결과(2026-12-07):
+- 사전 상태: `0x08003B01` → MMC / Quiet (11 / 3)
+- DYTC RESET: `0x000001FF`
+- RESET 후 상태: `0x0001F001` → STD / Balanced (0 / 15)
+- Quiet 복원 요청: `0x0013B001`
+- 복원 후 상태: `0x08013B01` → MMC / Quiet (11 / 3)
+- Quiet 복원 확인: PASS
+
+처음 검사기는 Balanced가 MMC/15일 것으로 잘못 가정해 “미확인”을 출력했지만, 실제 값은 Linux 정의와 일치하는 STD/15입니다. 따라서 **Balanced 전환도 성공했고 Quiet 복귀도 확인됐습니다.** GET 응답의 function/mode 필드 외 추가 비트의 의미는 이 분석에서 해석하지 않습니다.
+
+관리자 PowerShell에서 재검증할 때:
 
     py -3 .\\tools\\test_dytc_balanced.py --test-balanced --confirm
 
-현재 상태가 정확히 MMC/Quiet(11/3)일 때만 RESET을 요청합니다. GET 결과가 MMC/Balanced(11/15)로 확인되는지 검사하고, 시험 종료·Ctrl+C·일반 예외 경로에서 이미 검증된 MMC/Quiet 설정(`0x0013B001`)으로 복구한 뒤 GET을 다시 확인합니다. 기본 관찰 시간은 10초이며 1~20초 사이로 조절할 수 있습니다.
-
-이 시험도 열관리 프로파일만 변경하며 팬 PWM/RPM을 직접 설정하지 않습니다. 현재 Quiet과 Performance 전환은 실기기에서 확인됐으며, Balanced RESET은 아직 실행 전입니다.
+수정된 검사기는 STD(0)/Balanced(15)를 정상 성공으로 판정합니다. 관찰 시간은 기본 10초, 1~20초입니다. 이 시험도 열관리 프로파일만 변경하며 팬 PWM/RPM을 직접 설정하지 않습니다.
 
 Lenovo DYTC 기능/버전 조회 (읽기 전용):
 

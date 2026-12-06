@@ -65,11 +65,15 @@ function Get-ValidatedFanDevice {
     $computer = Get-WmiObject -Class Win32_ComputerSystem
     $biosInfo = Get-WmiObject -Class Win32_BIOS
     $model = [string]$computer.Model
+    $sku = [string]$computer.SystemSKUNumber
+    $family = [string]$computer.SystemFamily
     $manufacturer = [string]$computer.Manufacturer
     $biosVersion = [string]$biosInfo.SMBIOSBIOSVersion
+    $identity = "$model $sku $family"
 
-    if ($manufacturer -notmatch "Lenovo" -or $model -notmatch "20VF") {
-        throw "지원 대상은 Lenovo ThinkBook 14 G2 ARE (Machine Type 20VF)입니다. 감지된 모델: $manufacturer / $model"
+    if ($manufacturer -notmatch "Lenovo" -or
+        ($identity -notmatch "20VF" -and $identity -notmatch "ThinkBook 14 G2 ARE")) {
+        throw "지원 대상은 Lenovo ThinkBook 14 G2 ARE (Machine Type 20VF)입니다. 감지된 정보: $manufacturer / $identity"
     }
 
     $otherRows = @(Get-WmiObject -Namespace "root\WMI" -Class "LENOVO_OTHER_METHOD")

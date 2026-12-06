@@ -112,6 +112,46 @@ try {
     Write-Output ("Service query failed: {0}" -f $_.Exception.Message)
 }
 
+Write-Section "ITS and SuperIO exact service configuration / file metadata (read only)"
+try {
+    $targetServices = @(Get-CimInstance -ClassName Win32_Service |
+        Where-Object { $_.Name -in @("LITSSVC", "SuperIO") })
+    foreach ($service in $targetServices) {
+        $service | Select-Object Name, DisplayName, State, StartMode, StartName, PathName |
+            Format-List | Out-String | Write-Output
+
+        $servicePath = [string]$service.PathName
+        if ($servicePath -match '^"([^"]+)"') {
+            $binaryPath = $Matches[1]
+        } elseif ($servicePath -match '^(.+?\.exe|.+?\.sys)(?:\s|$)') {
+            $binaryPath = $Matches[1]
+        } else {
+            $binaryPath = $servicePath
+        }
+
+        if ($binaryPath -and (Test-Path -LiteralPath $binaryPath -PathType Leaf)) {
+            $file = Get-Item -LiteralPath $binaryPath
+            $file.VersionInfo | Select-Object FileName, FileDescription, CompanyName, FileVersion, ProductVersion |
+                Format-List | Out-String | Write-Output
+            Get-AuthenticodeSignature -FilePath $binaryPath |
+                Select-Object Status, StatusMessage, SignerCertificate |
+                Format-List | Out-String | Write-Output
+        }
+    }
+} catch {
+    Write-Output ("Service binary metadata query failed: {0}" -f $_.Exception.Message)
+}
+
+Write-Section "Signed driver metadata for ITS / Virtual Power Controller (read only)"
+try {
+    Get-CimInstance -ClassName Win32_PnPSignedDriver |
+        Where-Object { $_.DeviceName -match "Notebook ITS|Virtual Power Controller" } |
+        Select-Object DeviceName, DeviceID, DriverProviderName, DriverVersion, DriverDate, InfName, IsSigned |
+        Format-List | Out-String -Width 240 | Write-Output
+} catch {
+    Write-Output ("Signed driver metadata query failed: {0}" -f $_.Exception.Message)
+}
+
 Write-Section "standard Win32_Fan sensors (read only)"
 try {
     $fans = @(Get-CimInstance -ClassName Win32_Fan)

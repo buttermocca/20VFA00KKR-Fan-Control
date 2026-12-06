@@ -59,6 +59,16 @@ Linux 커널의 [Lenovo ideapad-laptop 구현](https://linux.googlesource.com/li
 
 이 테스트는 Lenovo 공개 플러그인이 `mode=0`을 NORMAL로 사용하는 사실에 기초한 후보 테스트이며, 팬의 물리적 회전 변화나 PWM 제어를 입증하지 않습니다. 현재 도구는 FAST 쓰기를 구현하지 않습니다. 이 단계 결과를 확인한 뒤 별도의 짧은 FAST 펄스 테스트 여부를 결정합니다.
 
+## 짧은 FAST 펄스 시험 (자동 NORMAL 복귀)
+
+NORMAL 후보 쓰기 시험에서 읽기값이 0으로 유지된 다음 단계로 `tools/test_fast_pulse.py`를 추가했습니다. 이 도구는 관리자 PowerShell을 요구하며 실행할 때 아래 두 인수를 모두 지정해야 합니다.
+
+    py -3 .\\tools\\test_fast_pulse.py --pulse-fast --confirm
+
+실행 시 사전 `R_FAN` 값이 0인지 확인합니다. 다른 값이면 쓰지 않고 종료합니다. 값이 0일 때 `[6, 1, 1]` FAST 요청을 최대 1초 동안 50ms 간격으로 재요청하고, R_FAN 값이 바뀌면 추가 요청을 중단합니다. 상태 변화가 감지된 경우에도 추가 FAST 유지 시간은 0.8초로 제한합니다. 그 후 `finally` 경로에서 `[6, 1, 0]` NORMAL 복귀를 요청하고 R_FAN 값을 다시 읽어 사전값 0과 비교합니다. Ctrl+C 또는 예외가 발생해도 FAST 요청을 한 번이라도 시도했다면 NORMAL 복귀를 시도합니다.
+
+**주의:** 팬이 잠시 빠르게 회전하거나 소음이 커질 수 있습니다. 통풍구를 막지 말고 평평하고 단단한 곳에서, 무거운 CPU/GPU 부하가 없는 상태로 수행하십시오. 전원 차단이나 강제 프로세스 종료까지 복귀를 보장할 수는 없습니다. 복귀 검증이 실패하면 FAST 시험을 반복하지 말고 Lenovo Vantage/Windows 냉각 설정 또는 재부팅 후 상태를 확인하고 결과를 공유하십시오. 이 테스트는 불연속 EC 모드 시험이며 PWM 퍼센트를 설정하지 않습니다.
+
 ## 추가 분석: 2026-12-07 Lenovo 드라이버 덤프
 
 업로드된 `AcpiVpc.sys`, `LNBITSSvc.exe`, `spio.sys`를 정적으로 분석했습니다. ACPIVPC에는 DYTC ACPI 요청(`0x8310213C`), ITHC 요청(`0x83102138`), 별도 SMTF 메서드 요청(`0x83102140`)이 확인됩니다. Lenovo ITS 서비스는 DYTC와 SMTF 요청 경로를 포함하며, ITHC 관련 로그 문자열도 있으나 서비스가 ITHC IOCTL을 직접 호출하는 연결은 아직 확인되지 않았습니다. DYTC는 Quiet/Balanced/Performance와 같은 열관리 프로파일 계열로, 직접적인 0~100% PWM 제어로 확인된 것이 아닙니다. 공개된 `0x831020C0` 팬 제어 예제도 Dust Removal 반복 사이클에 해당하므로 이 프로젝트는 시험 쓰기를 하지 않습니다. `spio.sys`는 포트/메모리 읽기·쓰기 IOCTL을 포함하지만 팬 레지스터 주소는 확인되지 않았습니다.

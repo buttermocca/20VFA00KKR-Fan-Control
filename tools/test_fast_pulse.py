@@ -91,56 +91,63 @@ def open_device(desired_access: int):
     if handle == invalid_handle:
         raise win_error(f"Cannot open {DEVICE_PATH}")
 
-    # Keep the WinDLL object alive as long as the function pointers/handle live.
+    # Keep the WinDLL object alive until after the handle has been closed.
     return kernel32, handle, device_io_control, close_handle
 
 
-def read_fan_mode(device_io_control, handle) -> int:
-    request = wintypes.DWORD(FAN_READ_SELECTOR)
-    response = wintypes.DWORD(0)
-    returned = wintypes.DWORD(0)
+def read_fan_mode() -> int:
+    library, handle, device_io_control, close_handle = open_device(GENERIC_READ)
+    try:
+        request = wintypes.DWORD(FAN_READ_SELECTOR)
+        response = wintypes.DWORD(0)
+        returned = wintypes.DWORD(0)
 
-    ok = device_io_control(
-        handle,
-        IOCTL_READ_FAN,
-        ctypes.byref(request),
-        ctypes.sizeof(request),
-        ctypes.byref(response),
-        ctypes.sizeof(response),
-        ctypes.byref(returned),
-        None,
-    )
-    if not ok:
-        raise win_error("R_FAN read failed")
-    if returned.value != 4:
-        raise RuntimeError(f"R_FAN returned {returned.value} bytes; expected 4")
-    return response.value
-
-
-def write_fan_mode(device_io_control, handle, mode: int) -> None:
-    # Three DWORDs (12 bytes), matching the public plugin's request layout.
-    payload = (ctypes.c_ubyte * 12).from_buffer_copy(
-        struct.pack(
-            "<III",
-            FAN_WRITE_SELECTOR,
-            FAN_WRITE_RESERVED,
-            mode,
+        ok = device_io_control(
+            handle,
+            IOCTL_READ_FAN,
+            ctypes.byref(request),
+            ctypes.sizeof(request),
+            ctypes.byref(response),
+            ctypes.sizeof(response),
+            ctypes.byref(returned),
+            None,
         )
-    )
-    returned = wintypes.DWORD(0)
-    ok = device_io_control(
-        handle,
-        IOCTL_WRITE_FAN,
-        ctypes.byref(payload),
-        ctypes.sizeof(payload),
-        None,
-        0,
-        ctypes.byref(returned),
-        None,
-    )
-    if not ok:
-        raise win_error(f"W_FAN write mode {mode} failed")
+        if not ok:
+            raise win_error("R_FAN read failed")
+        if returned.value != 4:
+            raise RuntimeError(f"R_FAN returned {returned.value} bytes; expected 4")
+        return response.value
+    finally:
+        close_handle(handle)
 
+
+def write_fan_mode(mode: int) -> None:
+    library, handle, device_io_control, close_handle = open_device(GENERIC_WRITE)
+    try:
+        # Three DWORDs (12 bytes), matching the public Lenovo plugin.
+        payload = (ctypes.c_ubyte * 12).from_buffer_copy(
+            struct.pack(
+                "<III",
+                FAN_WRITE_SELECTOR,
+                FAN_WRITE_RESERVED,
+                mode,
+            )
+        )
+        returned = wintypes.DWORD(0)
+        ok = device_io_control(
+            handle,
+            IOCTL_WRITE_FAN,
+            ctypes.byref(payload),
+            ctypes.sizeof(payload),
+            None,
+            0,
+            ctypes.byref(returned),
+            None,
+        )
+        if not ok:
+            raise win_error(f"W_FAN write mode {mode} failed")
+    finally:
+        close_handle(handle)
 
 def main() -> int:
     parser = argparse.ArgumentParser(
@@ -181,8 +188,6 @@ def main() -> int:
     print("A NORMAL write is attempted automatically after the FAST pulse.")
     print("This is a discrete EC mode/boost test, not a PWM percentage test.")
 
-    read_library = read_handle = read_io = read_close = None
-    write_library = write_handle = write_io = write_close = None
     before = None
     fast_attempted = False
     status_code = 0
@@ -190,8 +195,7 @@ def main() -> int:
     writes_sent = 0
 
     try:
-        read_library, read_handle, read_io, read_close = open_device(GENERIC_READ)
-        before = read_fan_mode(read_io, read_handle)
+        before = read_fan_mode()
         print(f"Fan-mode code before: {before} (0x{before:08X})")
 
         # Never overwrite an unknown or user-changed starting state.
@@ -200,16 +204,14 @@ def main() -> int:
             print("Use Lenovo Vantage/Windows cooling controls as appropriate.")
             return 4
 
-        write_library, write_handle, write_io, write_close = open_device(GENERIC_WRITE)
-
         deadline = time.monotonic() + MAX_TRIGGER_SECONDS
         while time.monotonic() < deadline:
             fast_attempted = True
-            write_fan_mode(write_io, write_handle, MODE_FAST)
+            write_fan_mode(MODE_FAST)
             writes_sent += 1
             time.sleep(RETRY_INTERVAL_SECONDS)
 
-            current = read_fan_mode(read_io, read_handle)
+            current = read_fan_mode()
             if current != before:
                 detected_code = current
                 print(
@@ -219,7 +221,7 @@ def main() -> int:
                 break
 
         if detected_code is None:
-            current = read_fan_mode(read_io, read_handle)
+            current = read_fan_mode()
             print(
                 f"No R_FAN state change detected during the bounded pulse; "
                 f"current code: {current} (0x{current:08X})"
@@ -241,14 +243,12 @@ def main() -> int:
         print(f"TEST ERROR: {exc}")
         status_code = 5
     finally:
-        if fast_attempted and write_io is not None and write_handle is not None:
+        if fast_attempted:
             print("Sending NORMAL restore request [6, 1, 0]...")
             try:
-                write_fan_mode(write_io, write_handle, MODE_NORMAL)
+                write_fan_mode(MODE_NORMAL)
                 time.sleep(RESTORE_SETTLE_SECONDS)
-                if read_io is None or read_handle is None:
-                    raise RuntimeError("read handle is unavailable for verification")
-                restored = read_fan_mode(read_io, read_handle)
+                restored = read_fan_mode()
                 print(f"Fan-mode code after restore: {restored} (0x{restored:08X})")
                 if restored == before:
                     print("NORMAL restore verification: PASS")
@@ -260,11 +260,6 @@ def main() -> int:
                 print(f"RESTORE FAILED: {restore_exc}")
                 print("Do not repeat FAST tests. Use Lenovo Vantage/Windows cooling controls.")
                 status_code = 7
-
-        if write_handle is not None and write_close is not None:
-            write_close(write_handle)
-        if read_handle is not None and read_close is not None:
-            read_close(read_handle)
 
     if fast_attempted and status_code == 0:
         print("Test finished. A physical RPM/PWM change has not been measured.")

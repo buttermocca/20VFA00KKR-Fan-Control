@@ -154,12 +154,13 @@ Linux 커널의 구현도 `VPCCMD_W_FAN=0x22`를 fan_mode 쓰기 명령으로 �
 ## 9. 현재 결론
 
 1. 이 노트북에서 ACPIVPC/EnergyDrv는 실제로 설치되어 동작하며, R_FAN 상태 조회 요청에 응답합니다.
-2. DYTC QUERY와 GET이 모두 성공했고, 실기기 현재 프로파일 값은 MMC function / Quiet mode입니다.
-3. NORMAL 후보 W_FAN 요청 `[6, 1, 0]`은 실기기에서 성공 응답을 반환했고 R_FAN 값은 0으로 유지됐습니다. 실제 회전 변화가 있었는지는 입증되지 않았습니다.
-4. 제한된 FAST 펄스 시험에서 13회 FAST 요청 후에도 R_FAN은 0으로 유지됐고, NORMAL 복귀 후에도 0으로 확인됐습니다. 팬의 물리적 반응 여부는 별도로 관찰되지 않았습니다.
-5. Lenovo ITS 서비스에는 DYTC 모드 설정 및 SMTF ACPI 요청 코드가 들어 있습니다. ACPIVPC에는 별도로 ITHC 요청 분기가 있지만, 서비스의 호출 여부는 아직 확인되지 않았습니다.
-6. DYTC 및 EC fan_mode는 열관리 프로파일/불연속 모드 인터페이스이며 직접적인 0~100% PWM 명령으로 확인된 것이 아닙니다.
-7. SuperIO는 저수준 I/O 쓰기 기능을 포함하지만, 현재 팬 제어에 사용할 수 있다는 근거가 없습니다.
+2. DYTC QUERY와 GET이 성공했고, MMC/Quiet(11/3), MMC/Performance(11/2), STD/Balanced(0/15) 세 프로파일의 실기기 상태값을 확인했습니다.
+3. Quiet→Performance→Quiet 전환이 성공했고, Quiet에서 DYTC RESET을 호출한 뒤 STD/Balanced(0/15)가 반환됐으며, Quiet 복귀도 확인됐습니다.
+4. NORMAL 후보 W_FAN 요청 `[6, 1, 0]`은 실기기에서 성공 응답을 반환했고 R_FAN 값은 0으로 유지됐습니다. 실제 회전 변화가 있었는지는 입증되지 않았습니다.
+5. 제한된 FAST 펄스 시험에서 13회 FAST 요청 후에도 R_FAN은 0으로 유지됐고, NORMAL 복귀 후에도 0으로 확인됐습니다. 팬의 물리적 반응 여부는 별도로 관찰되지 않았습니다.
+6. Lenovo ITS 서비스에는 DYTC 모드 설정 및 SMTF ACPI 요청 코드가 들어 있습니다. ACPIVPC에는 별도로 ITHC 요청 분기가 있지만, 서비스의 호출 여부는 아직 확인되지 않았습니다.
+7. DYTC는 Quiet/Balanced/Performance 열관리 프로파일을 설정하지만 직접적인 0~100% PWM 명령으로 확인된 것이 아닙니다. EC fan_mode 역시 불연속 모드 인터페이스입니다.
+8. SuperIO는 저수준 I/O 쓰기 기능을 포함하지만, 현재 팬 제어에 사용할 수 있다는 근거가 없습니다.
 
 ## 10. DYTC Performance 전환 실기기 결과 (2026-12-07)
 
@@ -227,7 +228,7 @@ upstream 소스는 ThinkBook 2024년 이후 일부 모델에서 EC를 지나치�
 
 가장 중요한 미확인 자료는 Windows에서 빠진 DSDT와 중복 SSDT의 전체 목록입니다. Ubuntu Live USB에서 노트북을 직접 부팅해 `tools/dump_linux_acpi.sh`로 전체 AML을 수집해야 합니다. ACPI AML에 팬 장치, EC operation region, 팬 제어 메서드 또는 열영역이 나타나는지 확인한 뒤에만 추가 백엔드 구현을 판단합니다.
 
-실제 팬 제어 기능을 확인하기 전까지 GUI 슬라이더를 활성화하거나 0~100% 목표가 작동한다고 표시하지 않습니다.
+실제 팬 제어 기능을 확인하기 전까지 GUI에 PWM 슬라이더나 0~100% 목표를 표시하지 않습니다. 현재 GUI는 검증된 Quiet/Balanced/Performance 열관리 프로파일만 제공합니다.
 
 ## 참고 자료
 

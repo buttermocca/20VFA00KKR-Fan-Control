@@ -41,7 +41,7 @@ def is_admin() -> bool:
         return False
 
 
-def open_device():
+def open_device(desired_access: int):
     kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
 
     create_file = kernel32.CreateFileW
@@ -75,7 +75,7 @@ def open_device():
 
     handle = create_file(
         DEVICE_PATH,
-        GENERIC_READ | GENERIC_WRITE,
+        desired_access,
         0,
         None,
         OPEN_EXISTING,
@@ -86,10 +86,18 @@ def open_device():
     if handle == invalid_handle:
         raise win_error(f"Cannot open {DEVICE_PATH}")
 
-    return kernel32, handle, device_io_control, close_handle
+    return handle, device_io_control, close_handle
 
 
-def read_fan_mode(device_io_control, handle) -> int:
+def read_fan_mode() -> int:
+    handle, device_io_control, close_handle = open_device(GENERIC_READ)
+    try:
+        return _read_fan_mode(device_io_control, handle)
+    finally:
+        close_handle(handle)
+
+
+def _read_fan_mode(device_io_control, handle) -> int:
     request = wintypes.DWORD(FAN_READ_SELECTOR)
     response = wintypes.DWORD(0)
     returned = wintypes.DWORD(0)
@@ -111,7 +119,15 @@ def read_fan_mode(device_io_control, handle) -> int:
     return response.value
 
 
-def write_fan_mode(device_io_control, handle, value: int) -> None:
+def write_fan_mode(value: int) -> None:
+    handle, device_io_control, close_handle = open_device(GENERIC_WRITE)
+    try:
+        _write_fan_mode(device_io_control, handle, value)
+    finally:
+        close_handle(handle)
+
+
+def _write_fan_mode(device_io_control, handle, value: int) -> None:
     # 3 DWORDs = 12 bytes. AcpiVpc.sys uses DWORD[0] as the selector and
     # the low byte of DWORD[2] as the EC data. DWORD[1] is retained as in
     # the public reference implementation.
@@ -171,13 +187,7 @@ def main() -> int:
     print("No FAST mode or PWM command is implemented in this tool.")
 
     try:
-        kernel32, handle, device_io_control, close_handle = open_device()
-    except OSError as exc:
-        print(exc)
-        return 3
-
-    try:
-        before = read_fan_mode(device_io_control, handle)
+        before = read_fan_mode()
         print(f"Fan-mode code before: {before} (0x{before:08X})")
 
         if not args.set_normal:
@@ -193,17 +203,17 @@ def main() -> int:
             return 4
 
         print("Sending one NORMAL candidate write (mode value 0)...")
-        write_fan_mode(device_io_control, handle, MODE_NORMAL)
+        write_fan_mode(MODE_NORMAL)
         time.sleep(0.15)
 
         try:
-            after = read_fan_mode(device_io_control, handle)
+            after = read_fan_mode()
         except Exception:
             # If read-back fails, make one best-effort attempt to restore the
             # exact pre-test value (0) before reporting the failed verification.
             print("Read-back failed; attempting to re-send the pre-test value 0.")
             try:
-                write_fan_mode(device_io_control, handle, before)
+                write_fan_mode(before)
                 print("Restore request for pre-test value 0 was accepted.")
             except Exception as restore_exc:
                 print(f"WARNING: restore request failed: {restore_exc}")
@@ -218,8 +228,8 @@ def main() -> int:
 
         print("WARNING: read-back changed; attempting to restore pre-test value 0.")
         try:
-            write_fan_mode(device_io_control, handle, before)
-            restored = read_fan_mode(device_io_control, handle)
+            write_fan_mode(before)
+            restored = read_fan_mode()
             print(f"Fan-mode code after restore: {restored} (0x{restored:08X})")
             if restored == before:
                 print("Restore verification: PASS")
@@ -232,9 +242,5 @@ def main() -> int:
     except Exception as exc:
         print(f"ERROR: {exc}")
         return 6
-    finally:
-        close_handle(handle)
-
-
 if __name__ == "__main__":
     raise SystemExit(main())

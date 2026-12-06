@@ -188,7 +188,21 @@ DYTC GET에서 MMC/Quiet(11/3)가 확인된 상태에서, Linux upstream `dytc_p
 
 이 도구는 아직 ThinkBook 20VF에서 실행되지 않았습니다. Balanced SET/RESET을 실기기에서 검증하기 전까지 완료된 기능으로 표시하지 않습니다. 이는 열관리 프로파일 시험이며 팬 PWM/RPM 조절이 아닙니다.
 
-## 12. Linux upstream 구현과 추가 검증 경로
+## 12. GUI 통합 상태
+
+2026-12-07 `fan_control.py`의 기존 WMI 기반 RPM 슬라이더를 제거하고, 실기기에서 검증된 DYTC Quiet/Performance 프로파일 GUI로 교체했습니다.
+
+- 시작 시 DYTC QUERY/GET으로 기능 활성화, revision 및 현재 프로파일을 조회합니다.
+- DYTC revision 5 이상과 function MMC(11), 현재 mode Quiet(3) 또는 Performance(2)를 확인한 경우에만 설정 버튼을 활성화합니다.
+- 관리자 권한이 없으면 읽기 전용으로 표시합니다.
+- Quiet/Performance SET 후 GET으로 실제 모드 필드를 검증합니다.
+- 설정 오류 또는 사후 상태 불일치가 있으면 직전의 검증된 Quiet/Performance 명령으로 복귀를 시도합니다.
+- 앱을 닫을 때 자동으로 프로파일을 덮어쓰지 않습니다. 현재 선택된 열관리 프로파일은 유지됩니다.
+- Balanced(15)는 RESET(0x1FF) 실기기 시험 전까지 GUI에서 쓰기를 비활성화합니다.
+
+GUI는 팬 RPM 또는 PWM 듀티를 측정·설정하지 않습니다. 테스트 파일도 이전 RPM 슬라이더 매핑 테스트를 제거하고, 실기기에서 관찰된 DYTC raw 상태 및 명령 상수 검증으로 바꿨습니다. Windows GitHub Actions에 `compileall` 및 `unittest`를 실행하는 workflow를 추가했으나, 이 문서 작성 시점의 첫 실행 상태는 queued이며 통과 여부는 아직 확인되지 않았습니다.
+
+## 13. Linux upstream 구현과 추가 검증 경로
 
 현재 upstream Linux `ideapad-laptop.c`는 초기화 중 `read_ec_data(handle, VPCCMD_R_FAN, &val)` 호출이 성공하면 `priv->features.fan_mode = true`로 표시하고 sysfs `fan_mode` 속성을 노출합니다. 이 ThinkBook Windows 진단에서는 대응되는 `R_FAN` 읽기가 성공하므로 Linux 드라이버가 같은 EC 프로토콜을 사용할 수 있을 가능성이 있습니다. 다만 실제 ThinkBook 20VF의 Linux 부팅 및 sysfs 노출 여부는 아직 시험하지 않았습니다.
 

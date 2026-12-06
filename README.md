@@ -45,6 +45,20 @@ Linux 커널의 [Lenovo ideapad-laptop 구현](https://linux.googlesource.com/li
 
 이 ThinkBook의 `AcpiVpc.sys`는 read IOCTL `0x831020C4`에서 selector 14를 EC 명령 `0x2B`로 변환합니다. 이전 실기기 출력 `Raw state value: 0`은 이에 따라 **fan_mode 코드 0**으로 해석할 수 있습니다. 이는 4단계 EC 모드 인터페이스가 존재할 가능성을 보여 주지만, Windows에서 `VPCCMD_W_FAN` 쓰기를 안전하게 호출하는 방법이나 각 상태의 실질적인 팬 동작은 아직 검증되지 않았습니다. 0~100% 수동 PWM 제어와는 별개의 기능입니다.
 
+## 단발성 NORMAL 쓰기 사전검사
+
+`tools/test_fan_mode.py`를 추가했습니다. 기본 실행은 읽기 전용입니다.
+
+    py -3 .\\tools\\test_fan_mode.py
+
+쓰기 시험은 관리자 PowerShell에서 다음 명령을 명시적으로 실행해야 합니다.
+
+    py -3 .\\tools\\test_fan_mode.py --set-normal --confirm
+
+이 첫 단계는 사전 읽기값이 이전 검사와 같은 `0`일 때만 진행하고, `0x831020C0`에 단 한 번 `[6, 1, 0]`을 전달합니다. 쓰기 후 `R_FAN`을 다시 읽어 이전 값과 일치하는지 검사합니다. 값이 다르거나 읽기 검증이 실패하면 가능한 범위에서 사전값 0을 다시 쓰고 복구를 확인합니다. 처음 읽은 값이 0이 아니면 아무것도 쓰지 않고 종료합니다.
+
+이 테스트는 Lenovo 공개 플러그인이 `mode=0`을 NORMAL로 사용하는 사실에 기초한 후보 테스트이며, 팬의 물리적 회전 변화나 PWM 제어를 입증하지 않습니다. 현재 도구는 FAST 쓰기를 구현하지 않습니다. 이 단계 결과를 확인한 뒤 별도의 짧은 FAST 펄스 테스트 여부를 결정합니다.
+
 ## 추가 분석: 2026-12-07 Lenovo 드라이버 덤프
 
 업로드된 `AcpiVpc.sys`, `LNBITSSvc.exe`, `spio.sys`를 정적으로 분석했습니다. ACPIVPC에는 DYTC ACPI 요청(`0x8310213C`), ITHC 요청(`0x83102138`), 별도 SMTF 메서드 요청(`0x83102140`)이 확인됩니다. Lenovo ITS 서비스는 DYTC와 SMTF 요청 경로를 포함하며, ITHC 관련 로그 문자열도 있으나 서비스가 ITHC IOCTL을 직접 호출하는 연결은 아직 확인되지 않았습니다. DYTC는 Quiet/Balanced/Performance와 같은 열관리 프로파일 계열로, 직접적인 0~100% PWM 제어로 확인된 것이 아닙니다. 공개된 `0x831020C0` 팬 제어 예제도 Dust Removal 반복 사이클에 해당하므로 이 프로젝트는 시험 쓰기를 하지 않습니다. `spio.sys`는 포트/메모리 읽기·쓰기 IOCTL을 포함하지만 팬 레지스터 주소는 확인되지 않았습니다.

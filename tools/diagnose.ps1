@@ -32,12 +32,15 @@ try {
 
         foreach ($method in @($class.CimClassMethods)) {
             $parameters = @()
+            $methodId = "?"
             try {
                 foreach ($parameter in @($method.Parameters)) {
                     $parameters += ("{0}:{1}" -f $parameter.Name, $parameter.CimType)
                 }
+                $idQualifier = $method.Qualifiers | Where-Object { $_.Name -ieq "WmiMethodId" } | Select-Object -First 1
+                if ($idQualifier) { $methodId = [string]$idQualifier.Value }
             } catch {}
-            Write-Output ("  METHOD: {0} ({1})" -f $method.Name, ($parameters -join ", "))
+            Write-Output ("  METHOD: {0} [WmiMethodId={1}] ({2})" -f $method.Name, $methodId, ($parameters -join ", "))
         }
 
         if ($class.CimClassName -eq "LENOVO_UTILITY_DATA") {

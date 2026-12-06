@@ -1,0 +1,25 @@
+name: Windows Python checks
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  checks:
+    runs-on: windows-latest
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Compile Python sources
+        run: py -3 -m compileall -q fan_control.py tools tests
+
+      - name: Run unit tests
+        run: py -3 -m unittest discover -s tests -v

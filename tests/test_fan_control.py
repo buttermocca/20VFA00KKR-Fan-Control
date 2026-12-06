@@ -1,31 +1,28 @@
 import unittest
 
-from fan_control import effective_rpm_range, percent_to_rpm
+from fan_control import (
+    DYTC_MODE_PERFORMANCE,
+    DYTC_MODE_QUIET,
+    DYTC_SET_MMC_PERFORMANCE,
+    DYTC_SET_MMC_QUIET,
+    LenovoDytc,
+)
 
 
-class FanPercentMappingTests(unittest.TestCase):
-    def test_zero_means_firmware_auto(self):
-        self.assertEqual(percent_to_rpm(0, 1500, 5000), 0)
+class DytcStatusDecodeTests(unittest.TestCase):
+    def test_users_quiet_status(self):
+        # Observed on the ThinkBook 20VF: MMC function, Quiet mode.
+        self.assertEqual(LenovoDytc._decode(0x08003B01), (11, 3))
 
-    def test_endpoints_map_to_supported_range(self):
-        self.assertEqual(percent_to_rpm(1, 1500, 5000), 1500)
-        self.assertEqual(percent_to_rpm(100, 1500, 5000), 5000)
+    def test_users_performance_status(self):
+        # Observed after the verified DYTC SET on the ThinkBook 20VF.
+        self.assertEqual(LenovoDytc._decode(0x08002B01), (11, 2))
 
-    def test_values_are_quantized_to_100_rpm(self):
-        for percent in range(1, 101):
-            rpm = percent_to_rpm(percent, 1500, 5000)
-            self.assertGreaterEqual(rpm, 1500)
-            self.assertLessEqual(rpm, 5000)
-            self.assertEqual(rpm % 100, 0)
-
-    def test_firmware_limits_are_aligned_inward(self):
-        self.assertEqual(effective_rpm_range(1537, 5039), (1600, 5000))
-
-    def test_invalid_range_is_rejected(self):
-        with self.assertRaises(ValueError):
-            percent_to_rpm(50, 0, 5000)
-        with self.assertRaises(ValueError):
-            percent_to_rpm(50, 4000, 3000)
+    def test_profile_constants_match_upstream_command_layout(self):
+        self.assertEqual(DYTC_MODE_QUIET, 3)
+        self.assertEqual(DYTC_MODE_PERFORMANCE, 2)
+        self.assertEqual(DYTC_SET_MMC_QUIET, 0x0013B001)
+        self.assertEqual(DYTC_SET_MMC_PERFORMANCE, 0x0012B001)
 
 
 if __name__ == "__main__":

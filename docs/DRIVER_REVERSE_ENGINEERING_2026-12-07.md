@@ -200,7 +200,7 @@ DYTC GET에서 MMC/Quiet(11/3)가 확인된 상태에서, Linux upstream `dytc_p
 - 앱을 닫을 때 자동으로 프로파일을 덮어쓰지 않습니다. 현재 선택된 열관리 프로파일은 유지됩니다.
 - Balanced(15)는 RESET(0x1FF) 실기기 시험 전까지 GUI에서 쓰기를 비활성화합니다.
 
-GUI는 팬 RPM 또는 PWM 듀티를 측정·설정하지 않습니다. 테스트 파일도 이전 RPM 슬라이더 매핑 테스트를 제거하고, 실기기에서 관찰된 DYTC raw 상태 및 명령 상수 검증으로 바꿨습니다. Windows GitHub Actions에 `compileall` 및 `unittest`를 실행하는 workflow를 추가했으나, 이 문서 작성 시점의 첫 실행 상태는 queued이며 통과 여부는 아직 확인되지 않았습니다.
+GUI는 팬 RPM 또는 PWM 듀티를 측정·설정하지 않습니다. 테스트 파일도 이전 RPM 슬라이더 매핑 테스트를 제거하고, 실기기에서 관찰된 DYTC raw 상태 및 명령 상수 검증으로 바꿨습니다. Windows GitHub Actions workflow의 첫 실행(`034b723f`)에서 Python 소스 `compileall`과 `unittest` 단계가 모두 성공했습니다. 이는 Windows CI 환경에서의 컴파일 및 단위 테스트 통과를 뜻하며, 실기기에서의 별도 검증을 대체하지 않습니다.
 
 ## 13. Linux upstream 구현과 추가 검증 경로
 

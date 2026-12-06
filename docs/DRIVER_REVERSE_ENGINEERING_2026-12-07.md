@@ -90,9 +90,13 @@ Linux 커널의 `ideapad-laptop` 구현에서 다음 EC 명령이 확인됩니�
 - 쓰기 기능은 `fan_mode_store()`에서 상태값 0, 1, 2, 4를 허용하고 3은 거부합니다.
 - 이 기능은 `VPCCMD_R_FAN` 읽기가 성공한 모델에만 노출됩니다.
 
-업로드된 이 노트북의 `AcpiVpc.sys` IOCTL 분기를 정적으로 확인하면 `0x831020C4` 요청의 selector 14가 EC 명령 `0x2B`로 변환됩니다. `tools/probe_energydrv.py`가 사용하던 selector가 바로 14입니다. 따라서 앞서 이 실기기에서 읽힌 원시값 `0`은 RPM이나 PWM 비율이 아니라, Linux의 `VPCCMD_R_FAN`와 대응하는 **EC fan-mode/status 값 0**으로 해석하는 것이 타당합니다.
+업로드된 이 노트북의 `AcpiVpc.sys` IOCTL 분기를 정적으로 확인하면 `0x831020C4` 요청의 selector 14가 EC 명령 `0x2B`로 변환됩니다. `tools/probe_energydrv.py`가 사용하던 selector가 바로 14입니다. 따라서 앞서 이 실기기에서 읽힌 원시값 `0`은 RPM이나 PWM 비율이 아니라, Linux의 `VPCCMD_R_FAN`와 대응하는 **EC fan-mode/status 값 0**으로 해석하는 것이 타당합니다. 다만 공개 플러그인은 먼저 NORMAL 쓰기 명령을 전송한 뒤 반환값을 정상 기준값으로 저장합니다. 따라서 이 모델에서 쓰기 전 읽은 0을 무조건 NORMAL이라고 단정하지는 않습니다.
 
-이는 ThinkBook 20VF에 Lenovo의 불연속 fan_mode 인터페이스가 있을 가능성을 크게 높입니다. 그러나 숫자 0/1/2/4 각각의 사용자 친화적 이름과 실제 팬 반응, 그리고 Windows의 쓰기 요청 구조는 아직 이 모델에서 검증하지 않았습니다. 특히 이 인터페이스는 0~100% 연속 PWM 제어가 아닙니다. `VPCCMD_W_FAN` 명령을 Windows에서 어떻게 안전하게 호출할지 확정하기 전까지 어떤 쓰기 IOCTL도 시험하지 않습니다.
+같은 `AcpiVpc.sys`의 `0x831020C0` 분기는 12바이트 입력을 받고 selector 6을 EC 명령 `0x22`로 매핑합니다. 공개 [FanControl Lenovo 플러그인](https://github.com/jiarandiana0307/FanControl.LenovoPlugin/blob/master/LenovoFanControlSensor.cs)은 이 IOCTL에 `[6, 1, mode]` 형태를 보내며 `mode=0`을 NORMAL, `mode=1`을 FAST로 정의합니다. 이 플러그인은 FAST를 약 8.98초 유지하고 NORMAL로 되돌리는 반복 루프를 사용합니다. 따라서 이 방식은 지속적인 임의 PWM 조정이 아니라 Lenovo EC의 불연속 fan-mode/boost 기능입니다.
+
+Linux 커널의 구현도 `VPCCMD_W_FAN=0x22`를 fan_mode 쓰기 명령으로 정의하고, 숫자 상태 0, 1, 2, 4를 허용하며 3은 거부합니다. Linux 코드와 공개 플러그인 모두 각 숫자 상태가 모든 모델에서 어떤 실제 팬 회전 동작에 해당하는지는 공통 이름으로 정의하지 않습니다. 따라서 상태 2와 4의 의미를 임의로 추정하지 않습니다.
+
+이는 ThinkBook 20VF에 불연속 fan_mode 인터페이스가 있을 가능성을 크게 높입니다. 그러나 Windows 쓰기 요청의 모델별 동작과 복구 절차는 아직 이 노트북에서 검증되지 않았습니다. 팬 관련 쓰기 IOCTL을 실기기에서 시험하기 전까지 읽기 전용 상태로 유지합니다. 특히 이 인터페이스는 0~100% 연속 PWM 제어가 아닙니다.
 
 참고: [Linux ideapad-laptop fan_mode 구현](https://linux.googlesource.com/linux/kernel/git/torvalds/linux/%2B/482deed9dfa065cf3f68372dadac857541c7d504/drivers/platform/x86/ideapad-laptop.c) — `VPCCMD_R_FAN/W_FAN`, `fan_mode_show/store`, `ideapad_check_features` 참조.
 

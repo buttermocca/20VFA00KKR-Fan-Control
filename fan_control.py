@@ -174,6 +174,7 @@ class LenovoDytc:
         library, handle, ioctl, close = self._open(GENERIC_READ | GENERIC_WRITE)
         previous_mode: int | None = None
         write_attempted = False
+        rollback_attempted = False
         try:
             query = self._call(ioctl, handle, DYTC_CMD_QUERY)
             enabled = bool((query >> DYTC_QUERY_ENABLE_BIT) & 1)
@@ -227,6 +228,7 @@ class LenovoDytc:
             # have already been successfully tested on this user's machine.
             rollback_command = commands[previous_mode]
             rollback_error = None
+            rollback_attempted = True
             try:
                 self._call(ioctl, handle, rollback_command)
                 time.sleep(0.35)
@@ -258,9 +260,10 @@ class LenovoDytc:
             # If a SET was sent but later communication failed, make one
             # best-effort restore to the previously verified Quiet/Performance.
             # Do not issue an unverified RESET or an EC fan-mode write here.
-            if write_attempted and previous_mode in (
-                DYTC_MODE_QUIET,
-                DYTC_MODE_PERFORMANCE,
+            if (
+                write_attempted
+                and not rollback_attempted
+                and previous_mode in (DYTC_MODE_QUIET, DYTC_MODE_PERFORMANCE)
             ):
                 try:
                     restore_command = commands[previous_mode]

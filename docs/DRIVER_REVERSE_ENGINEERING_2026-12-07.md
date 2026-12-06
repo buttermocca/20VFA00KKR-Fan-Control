@@ -176,29 +176,32 @@ Linux 커널의 구현도 `VPCCMD_W_FAN=0x22`를 fan_mode 쓰기 명령으로 �
 
 다만 이 로그는 팬 RPM, PWM duty 또는 팬의 물리적 소음/풍량 변화를 측정하지 않았습니다. 확정된 기능은 Quiet/Performance 열관리 프로파일 전환이며, 수동 팬 속도 제어는 아닙니다.
 
-## 11. DYTC Balanced 기본 모드 시험기
+## 11. DYTC Balanced 기본 모드 시험기와 실기기 결과 (2026-12-07)
 
-DYTC GET에서 MMC/Quiet(11/3)가 확인된 상태에서, Linux upstream `dytc_profile_set`은 Balanced 요청에 `DYTC_CMD_RESET = 0x1FF`를 사용합니다. 이 명령을 20VF 실기기에서 확인하기 위해 `tools/test_dytc_balanced.py`를 추가했습니다.
+DYTC GET에서 MMC/Quiet(11/3)가 확인된 상태에서 Linux upstream `dytc_profile_set`은 Balanced 요청에 `DYTC_CMD_RESET = 0x1FF`를 사용합니다. 이 명령을 20VF 실기기에서 확인하기 위해 `tools/test_dytc_balanced.py`를 추가했습니다.
 
-- 실행: `py -3 tools/test_dytc_balanced.py --test-balanced --confirm`
-- 사전 GET이 MMC/Quiet(11/3)이 아니면 쓰지 않고 중단합니다.
-- DYTC RESET(0x1FF)을 한 번 호출한 뒤 GET으로 MMC/Balanced(11/15)를 확인합니다.
-- 시험 종료 및 Ctrl+C/일반 예외 경로에서 확인된 Quiet 설정(0x0013B001)을 다시 전송하고 GET으로 복귀를 확인합니다.
-- 관찰 시간은 기본 10초, 조정 범위 1~20초입니다.
+사용자가 실행한 결과:
+- 사전 GET: `0x08003B01` → MMC / Quiet (11 / 3)
+- DYTC RESET: `0x000001FF`
+- RESET 후 GET: `0x0001F001` → STD / Balanced (0 / 15)
+- Quiet 복귀 SET: `0x0013B001`
+- 복귀 후 GET: `0x08013B01` → MMC / Quiet (11 / 3)
+- Quiet 복귀 검증: PASS
 
-이 도구는 아직 ThinkBook 20VF에서 실행되지 않았습니다. Balanced SET/RESET을 실기기에서 검증하기 전까지 완료된 기능으로 표시하지 않습니다. 이는 열관리 프로파일 시험이며 팬 PWM/RPM 조절이 아닙니다.
+첫 검사기는 Balanced를 MMC(11)/mode 15로 잘못 가정하여 “Balanced profile was not confirmed”를 출력했습니다. 그러나 upstream Linux 정의는 function STD=0, mode BALANCE=0xF(15)이며 RESET 후 반환값 `0x0001F001`은 이 정의와 정확히 일치합니다. 따라서 **Balanced 전환은 성공한 것으로 판독하며 Quiet 복귀도 확인됐습니다.**
+
+수정된 검사기는 STD(0)/Balanced(15)를 정상 결과로 판정합니다. 실행은 `py -3 tools/test_dytc_balanced.py --test-balanced --confirm`이며, 사전 상태가 MMC/Quiet(11/3)가 아니면 쓰지 않습니다. 시험은 기본 10초, 1~20초 관찰 후 이미 검증된 MMC/Quiet 명령으로 복구합니다. 이 기능은 열관리 프로파일 전환이지 팬 PWM/RPM 조절은 아닙니다.
 
 ## 12. GUI 통합 상태
 
-2026-12-07 `fan_control.py`의 기존 WMI 기반 RPM 슬라이더를 제거하고, 실기기에서 검증된 DYTC Quiet/Performance 프로파일 GUI로 교체했습니다.
+2026-12-07 `fan_control.py`의 기존 WMI 기반 RPM 슬라이더를 제거하고, 실기기에서 검증된 DYTC Quiet/Performance/Balanced 프로파일 GUI로 교체했습니다.
 
-- 시작 시 DYTC QUERY/GET으로 기능 활성화, revision 및 현재 프로파일을 조회합니다.
-- DYTC revision 5 이상과 function MMC(11), 현재 mode Quiet(3) 또는 Performance(2)를 확인한 경우에만 설정 버튼을 활성화합니다.
+- 시작 시 DYTC QUERY/GET으로 기능 활성화, revision 및 현재 function/mode를 조회합니다.
+- MMC(11)/Quiet(3), MMC(11)/Performance(2), STD(0)/Balanced(15)의 검증된 조합만 정상 프로파일로 인식합니다.
 - 관리자 권한이 없으면 읽기 전용으로 표시합니다.
-- Quiet/Performance SET 후 GET으로 실제 모드 필드를 검증합니다.
-- 설정 오류 또는 사후 상태 불일치가 있으면 직전의 검증된 Quiet/Performance 명령으로 복귀를 시도합니다.
+- Quiet/Performance 선택은 각 MMC SET 명령, Balanced 선택은 DYTC RESET(0x1FF)을 사용하고 GET으로 결과를 검증합니다.
+- 설정 오류 또는 사후 상태 불일치가 있으면 직전의 검증된 프로파일로 복귀를 시도합니다.
 - 앱을 닫을 때 자동으로 프로파일을 덮어쓰지 않습니다. 현재 선택된 열관리 프로파일은 유지됩니다.
-- Balanced(15)는 RESET(0x1FF) 실기기 시험 전까지 GUI에서 쓰기를 비활성화합니다.
 
 GUI는 팬 RPM 또는 PWM 듀티를 측정·설정하지 않습니다. 테스트 파일도 이전 RPM 슬라이더 매핑 테스트를 제거하고, 실기기에서 관찰된 DYTC raw 상태 및 명령 상수 검증으로 바꿨습니다. Windows GitHub Actions workflow의 첫 실행(`034b723f`)에서 Python 소스 `compileall`과 `unittest` 단계가 모두 성공했습니다. 이는 Windows CI 환경에서의 컴파일 및 단위 테스트 통과를 뜻하며, 실기기에서의 별도 검증을 대체하지 않습니다.
 
@@ -218,9 +221,9 @@ upstream 소스는 ThinkBook 2024년 이후 일부 모델에서 EC를 지나치�
 
 참고: [upstream ideapad-laptop.c](https://github.com/torvalds/linux/blob/master/drivers/platform/x86/lenovo/ideapad-laptop.c) — `ideapad_check_features`, `fan_mode_show/store`, `dytc_profile_set`, EC polling 주의 주석.
 
-## 12. 다음 조사
+## 14. 다음 조사
 
-다음 단계는 (1) DYTC Performance 시험 중 실제 팬 소음/풍량 상승을 관찰했는지 구분하고, (2) Balanced RESET 시험으로 세 번째 프로파일 전환도 확인하며, (3) Ubuntu Live USB에서 DSDT 및 모든 SSDT를 확보해 이 모델의 실제 fan-mode ACPI/EC 메서드를 확인하는 것입니다. 같은 FAST 반복 시험을 다시 수행하거나 상태 2/4를 임의로 쓰지 않습니다. 최신 Linux Lenovo 드라이버는 R_FAN(0x2B) 읽기가 성공하면 fan_mode 기능을 노출하지만, 이 기능이 노출된다는 사실은 W_FAN 쓰기가 펌웨어에서 실질적인 동작을 한다는 보증이 아닙니다.
+다음 단계는 (1) Quiet/Performance/Balanced 각 프로파일의 실제 팬 소음/풍량 및 온도 반응을 관찰하고, (2) Ubuntu Live USB에서 DSDT 및 모든 SSDT를 확보해 이 모델의 실제 fan-mode ACPI/EC 메서드를 확인하는 것입니다. 같은 FAST 반복 시험을 다시 수행하거나 상태 2/4를 임의로 쓰지 않습니다. 최신 Linux Lenovo 드라이버는 R_FAN(0x2B) 읽기가 성공하면 fan_mode 기능을 노출하지만, 이 기능이 노출된다는 사실은 W_FAN 쓰기가 펌웨어에서 실질적인 동작을 한다는 보증이 아닙니다.
 
 가장 중요한 미확인 자료는 Windows에서 빠진 DSDT와 중복 SSDT의 전체 목록입니다. Ubuntu Live USB에서 노트북을 직접 부팅해 `tools/dump_linux_acpi.sh`로 전체 AML을 수집해야 합니다. ACPI AML에 팬 장치, EC operation region, 팬 제어 메서드 또는 열영역이 나타나는지 확인한 뒤에만 추가 백엔드 구현을 판단합니다.
 

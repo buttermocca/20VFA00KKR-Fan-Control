@@ -26,9 +26,12 @@ DYTC_QUERY_ENABLE_BIT = 8
 DYTC_QUERY_SUBREV_BIT = 16
 DYTC_QUERY_REV_BIT = 28
 
+DYTC_FUNCTION_STD = 0
 DYTC_FUNCTION_MMC = 11
 DYTC_MODE_PERFORMANCE = 2
 DYTC_MODE_QUIET = 3
+DYTC_MODE_BALANCED = 15
+DYTC_CMD_RESET = 0x1FF
 
 DYTC_SET_MMC_PERFORMANCE = 0x0012B001
 DYTC_SET_MMC_QUIET = 0x0013B001
@@ -36,7 +39,7 @@ DYTC_SET_MMC_QUIET = 0x0013B001
 PROFILE_NAMES = {
     DYTC_MODE_QUIET: "Quiet / 저소음",
     DYTC_MODE_PERFORMANCE: "Performance / 고성능",
-    15: "Balanced / 균형 (RESET 검증 대기)",
+    DYTC_MODE_BALANCED: "Balanced / 균형",
 }
 
 
@@ -150,6 +153,15 @@ class LenovoDytc:
 
             raw = self._call(ioctl, handle, DYTC_CMD_GET)
             function, mode = self._decode(raw)
+            valid_profile = (
+                (function == DYTC_FUNCTION_MMC and mode in (DYTC_MODE_QUIET, DYTC_MODE_PERFORMANCE))
+                or (function == DYTC_FUNCTION_STD and mode == DYTC_MODE_BALANCED)
+            )
+            profile = (
+                PROFILE_NAMES[mode]
+                if valid_profile
+                else f"확인되지 않은 상태 (function {function}, mode {mode})"
+            )
             return {
                 "query_raw": query,
                 "enabled": enabled,
@@ -158,7 +170,7 @@ class LenovoDytc:
                 "raw": raw,
                 "function": function,
                 "mode": mode,
-                "profile": PROFILE_NAMES.get(mode, f"알 수 없는 모드 ({mode})"),
+                "profile": profile,
             }
         finally:
             close(handle)
@@ -168,10 +180,11 @@ class LenovoDytc:
             DYTC_MODE_QUIET: DYTC_SET_MMC_QUIET,
             DYTC_MODE_PERFORMANCE: DYTC_SET_MMC_PERFORMANCE,
         }
-        if target_mode not in commands:
-            raise ValueError("검증되지 않은 DYTC 프로파일은 설정할 수 없습니다.")
+        if target_mode not in (*commands.keys(), DYTC_MODE_BALANCED):
+            raise ValueError("지원하지 않는 DYTC 프로파일입니다.")
 
         library, handle, ioctl, close = self._open(GENERIC_READ | GENERIC_WRITE)
+        previous_function: int | None = None
         previous_mode: int | None = None
         write_attempted = False
         rollback_attempted = False
@@ -183,21 +196,25 @@ class LenovoDytc:
                 raise RuntimeError("DYTC QUERY 기능 또는 리비전 확인에 실패했습니다.")
 
             before_raw = self._call(ioctl, handle, DYTC_CMD_GET)
-            function, previous_mode = self._decode(before_raw)
-            if function != DYTC_FUNCTION_MMC:
+            previous_function, previous_mode = self._decode(before_raw)
+            previous_state_valid = (
+                previous_function == DYTC_FUNCTION_MMC
+                and previous_mode in (DYTC_MODE_QUIET, DYTC_MODE_PERFORMANCE)
+            ) or (
+                previous_function == DYTC_FUNCTION_STD
+                and previous_mode == DYTC_MODE_BALANCED
+            )
+            if not previous_state_valid:
                 raise RuntimeError(
-                    f"현재 DYTC function={function}입니다. "
-                    "이 앱에서 검증한 MMC(11) 상태가 아니므로 변경하지 않았습니다."
+                    f"현재 DYTC 상태 function={previous_function}, mode={previous_mode}입니다. "
+                    "검증된 MMC/Quiet, MMC/Performance, STD/Balanced 상태가 아니므로 변경하지 않았습니다."
                 )
-            if previous_mode not in (
-                DYTC_MODE_QUIET,
-                DYTC_MODE_PERFORMANCE,
-            ):
-                raise RuntimeError(
-                    f"현재 mode={previous_mode}입니다. "
-                    "Quiet/Performance 이외의 상태에서는 변경을 잠급니다."
-                )
-            if previous_mode == target_mode:
+            target_function = (
+                DYTC_FUNCTION_STD
+                if target_mode == DYTC_MODE_BALANCED
+                else DYTC_FUNCTION_MMC
+            )
+            if previous_function == target_function and previous_mode == target_mode:
                 return {
                     "before_raw": before_raw,
                     "after_raw": before_raw,
@@ -206,16 +223,18 @@ class LenovoDytc:
                     "restored": True,
                 }
 
+            target_command = (
+                DYTC_CMD_RESET
+                if target_mode == DYTC_MODE_BALANCED
+                else commands[target_mode]
+            )
             write_attempted = True
-            self._call(ioctl, handle, commands[target_mode])
+            self._call(ioctl, handle, target_command)
             time.sleep(0.35)
 
             after_raw = self._call(ioctl, handle, DYTC_CMD_GET)
             after_function, after_mode = self._decode(after_raw)
-            if (
-                after_function == DYTC_FUNCTION_MMC
-                and after_mode == target_mode
-            ):
+            if after_function == target_function and after_mode == target_mode:
                 return {
                     "before_raw": before_raw,
                     "after_raw": after_raw,
@@ -226,7 +245,11 @@ class LenovoDytc:
 
             # Roll back only to the exact previous profile, both of which
             # have already been successfully tested on this user's machine.
-            rollback_command = commands[previous_mode]
+            rollback_command = (
+                DYTC_CMD_RESET
+                if previous_function == DYTC_FUNCTION_STD and previous_mode == DYTC_MODE_BALANCED
+                else commands[previous_mode]
+            )
             rollback_error = None
             rollback_attempted = True
             try:
@@ -235,7 +258,7 @@ class LenovoDytc:
                 rollback_raw = self._call(ioctl, handle, DYTC_CMD_GET)
                 rollback_function, rollback_mode = self._decode(rollback_raw)
                 if (
-                    rollback_function == DYTC_FUNCTION_MMC
+                    rollback_function == previous_function
                     and rollback_mode == previous_mode
                 ):
                     rollback_error = None
@@ -263,16 +286,25 @@ class LenovoDytc:
             if (
                 write_attempted
                 and not rollback_attempted
-                and previous_mode in (DYTC_MODE_QUIET, DYTC_MODE_PERFORMANCE)
+                and previous_function is not None
+                and previous_mode is not None
+                and (
+                    (previous_function == DYTC_FUNCTION_MMC and previous_mode in (DYTC_MODE_QUIET, DYTC_MODE_PERFORMANCE))
+                    or (previous_function == DYTC_FUNCTION_STD and previous_mode == DYTC_MODE_BALANCED)
+                )
             ):
                 try:
-                    restore_command = commands[previous_mode]
+                    restore_command = (
+                        DYTC_CMD_RESET
+                        if previous_function == DYTC_FUNCTION_STD and previous_mode == DYTC_MODE_BALANCED
+                        else commands[previous_mode]
+                    )
                     self._call(ioctl, handle, restore_command)
                     time.sleep(0.35)
                     restored_raw = self._call(ioctl, handle, DYTC_CMD_GET)
                     restored_function, restored_mode = self._decode(restored_raw)
                     if (
-                        restored_function != DYTC_FUNCTION_MMC
+                        restored_function != previous_function
                         or restored_mode != previous_mode
                     ):
                         raise RuntimeError(
@@ -362,7 +394,14 @@ class ProfileApp:
             command=lambda: self.apply(DYTC_MODE_PERFORMANCE),
             state="disabled",
         )
-        self.performance_button.pack(side="left", fill="x", expand=True, padx=(5, 0))
+        self.performance_button.pack(side="left", fill="x", expand=True, padx=3)
+        self.balanced_button = ttk.Button(
+            buttons,
+            text="Balanced · 균형",
+            command=lambda: self.apply(DYTC_MODE_BALANCED),
+            state="disabled",
+        )
+        self.balanced_button.pack(side="left", fill="x", expand=True, padx=(3, 0))
 
         self.refresh_button = ttk.Button(
             control, text="현재 프로파일 다시 읽기", command=self.refresh
@@ -372,8 +411,7 @@ class ProfileApp:
         note = (
             "이 기능은 Lenovo 펌웨어의 Quiet/Performance 프로파일을 전환합니다. "
             "팬 RPM이나 PWM 듀티를 직접 지정하지 않으며, 실제 팬 동작은 온도·부하·펌웨어 "
-            "정책에 따라 달라집니다. Balanced 프로파일은 RESET 동작의 실기기 검증 전까지 "
-            "이 GUI에서 변경할 수 없습니다."
+            "정책에 따라 달라집니다. 이 앱은 팬 PWM/RPM을 직접 설정하지 않습니다."
         )
         ttk.Label(
             outer,
@@ -393,15 +431,15 @@ class ProfileApp:
             self.supported
             and self.admin
             and not busy
-            and self.current_function == DYTC_FUNCTION_MMC
-            and self.current_mode in (
-                DYTC_MODE_QUIET,
-                DYTC_MODE_PERFORMANCE,
+            and (
+                (self.current_function == DYTC_FUNCTION_MMC and self.current_mode in (DYTC_MODE_QUIET, DYTC_MODE_PERFORMANCE))
+                or (self.current_function == DYTC_FUNCTION_STD and self.current_mode == DYTC_MODE_BALANCED)
             )
         )
         state = "normal" if can_write else "disabled"
         self.quiet_button.configure(state=state)
         self.performance_button.configure(state=state)
+        self.balanced_button.configure(state=state)
 
     def _run_async(
         self,
@@ -467,13 +505,13 @@ class ProfileApp:
                 f"현재 function={self.current_function}입니다. "
                 "검증된 MMC 경로가 아니므로 프로파일 쓰기를 잠급니다."
             )
-        elif self.current_mode not in (
-            DYTC_MODE_QUIET,
-            DYTC_MODE_PERFORMANCE,
+        elif not (
+            (self.current_function == DYTC_FUNCTION_MMC and self.current_mode in (DYTC_MODE_QUIET, DYTC_MODE_PERFORMANCE))
+            or (self.current_function == DYTC_FUNCTION_STD and self.current_mode == DYTC_MODE_BALANCED)
         ):
             self.status_var.set(
-                f"현재 mode={self.current_mode}입니다. "
-                "Quiet/Performance 외 프로파일은 실기기 검증 전까지 변경하지 않습니다."
+                f"현재 function={self.current_function}, mode={self.current_mode}입니다. "
+                "검증되지 않은 DYTC 상태이므로 설정을 잠급니다."
             )
         else:
             self.status_var.set(

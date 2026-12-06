@@ -14,6 +14,29 @@ Windows 11용 단일 팬 수동 속도 제어 GUI입니다. 대상 기기는 Len
 
 다음 조사 단계는 이 모델의 실제 DSDT/SSDT ACPI 메서드와 설치된 Lenovo 열관리 드라이버를 읽기 전용으로 확인하는 것입니다. 진단 스크립트가 확장되었으며 ACPI 테이블 추출 도구도 추가했습니다.
 
+## 실기기 진단 결과 (사용자 ThinkBook 20VF / FACN33WW V1.16)
+
+2026-12-07 사용자 노트북에서 읽기 전용으로 확인한 사항:
+
+- BIOS: `FACN33WW(V1.16)`
+- Lenovo `LENOVO_OTHER_METHOD`, `LENOVO_CAPABILITY_DATA_00`, `LENOVO_FAN_TEST_DATA`, `LENOVO_GAMEZONE_DATA` 미등록
+- `ACPIVPC` (Lenovo ACPI-Compliant Virtual Power Controller) 실행 중, 장치 드라이버 버전 `15.11.30.14`
+- `LITSSVC` 실행 중, `LNBITSSvc.exe` 버전 `4.1.21.18`
+- `SuperIO` (Lenovo ASD HWM / `spio.sys`)는 설치되어 있으나 진단 시 `Stopped`
+- `Win32_Fan`의 "냉각 장치" 인스턴스는 있으나 `DesiredSpeed`와 `VariableSpeed` 값은 비어 있음
+
+`tools/probe_energydrv.py` 실행에서는 `\\.\EnergyDrv` 열기와 읽기 상태 IOCTL `0x831020C4`가 성공했고 4바이트 원시값 `0`을 반환했습니다. 이것은 ACPIVPC 드라이버의 읽기 요청이 응답했다는 뜻일 뿐, 0 RPM이나 정상 모드라는 뜻은 아닙니다. 공개 Lenovo 팬 제어 구현은 첫 상태값을 얻기 전에 별도의 NORMAL 쓰기 명령을 보내 기준값을 초기화합니다. 이 프로젝트는 아직 그 쓰기 명령을 전송하지 않았습니다.
+
+공개된 Lenovo-Fan-Control의 다른 쓰기 IOCTL `0x831020C0`는 Dust Removal 동작을 반복 제어해 팬을 고속으로 유지하는 구현에 사용됩니다. 이것은 사용자가 요청한 연속적인 0~100% PWM 제어가 아니며, 20VF에서 안전하게 검증된 제어 계약도 아닙니다. 이 프로젝트에서는 해당 쓰기 루프를 실행하지 않습니다.
+
+별도의 LOQ 대상 공개 프로젝트에서 EnergyDrv 전원 모드 프리셋 요청을 사용하는 사례도 있지만, 그 구현의 검증 대상은 LOQ이며 ThinkBook 20VF 지원 증거는 없습니다. 따라서 이 모델에서 임의로 프리셋 쓰기를 시도하지 않습니다.
+
+### Windows ACPI 추출물의 한계
+
+사용자가 올린 Windows ACPI ZIP에는 38개 테이블 ID가 열거되어 있고 `SSDT` 서명이 21회 나타납니다. 하지만 Microsoft의 `GetSystemFirmwareTable` API는 같은 서명의 테이블을 모두 열거하면서도 실제 데이터 조회는 첫 번째 것만 반환합니다. 따라서 ZIP에는 `SSDT.aml` 하나만 들어 있고, DSDT 및 나머지 SSDT는 포함되지 않았습니다.
+
+포함된 `SSDT.aml`은 OEM Table ID가 `CB-01`이며 문자열에 UCSI/USB Type-C 장치와 메서드가 나타납니다. 현재 자료만으로 팬 제어 ACPI 메서드를 확인할 수 없습니다. 팬 제어 코드가 없다고 단정할 수는 없습니다.
+
 ## 구현 상태
 
 GUI와 RPM 환산 단위 테스트는 작성되어 있지만, **현재 FACN33WW V1.16에서 사용할 수 있는 팬 제어 백엔드는 아직 확인되지 않았습니다.** 최초 WMI 백엔드는 실제 사용자 진단에서 필수 클래스가 없는 것으로 확인되어 이 모델에서는 미지원입니다. 그러므로 현재 빌드를 팬 제어가 가능한 완성판으로 간주하지 마십시오.
@@ -22,15 +45,9 @@ GUI와 RPM 환산 단위 테스트는 작성되어 있지만, **현재 FACN33WW 
 
 ## 중요한 하드웨어 제한
 
-이 앱은 임의의 EC 주소나 미확인 WMI 명령을 쓰지 않습니다. 다음 조건을 모두 확인해야 수동 조절을 허용합니다.
+현재 ThinkBook 20VF에서 검증된 것은 EnergyDrv의 읽기 상태 조회 성공뿐입니다. 팬 모드 변경 또는 PWM/목표 RPM 쓰기는 검증되지 않았으며 GUI의 슬라이더는 사용할 수 있는 실제 팬 제어 기능이 아닙니다. 0~100% PWM 제어가 가능한 백엔드를 확인하기 전에는 완성판으로 간주하지 마십시오.
 
-1. Lenovo 20VF 시스템인지 확인
-2. root\WMI의 LENOVO_OTHER_METHOD 인터페이스 존재
-3. LENOVO_CAPABILITY_DATA_00에서 Fan 1 기능이 유효하고 읽기/쓰기를 지원하는지 확인
-4. LENOVO_FAN_TEST_DATA에서 Fan 1의 최소/최대 RPM 확인
-5. 펌웨어에서 현재 팬 RPM 조회 성공
-
-조건 중 하나라도 충족하지 않으면 슬라이더를 잠그고 읽기 전용/미지원 상태로 표시합니다. 이 경우 미확인 EC 레지스터에 강제로 쓰는 기능은 제공하지 않습니다.
+이 프로젝트는 임의의 EC 주소, 미확인 WMI 명령, undocumented IOCTL을 시험 삼아 쓰지 않습니다. 하드웨어에서 실제로 지원된다고 확인된 기능만 별도 백엔드로 추가합니다.
 
 **0%는 팬 끄기가 아닙니다.** 팬을 완전히 정지시키는 명령은 제공하지 않습니다. 낮은 목표 RPM은 냉각 성능을 저하시킬 수 있으므로 온도와 부하를 확인하면서 사용하십시오. Lenovo Vantage의 열 관리 모드와 BIOS/EC 보호 동작이 수동 목표에 영향을 줄 수도 있습니다.
 
@@ -52,9 +69,21 @@ GUI와 RPM 환산 단위 테스트는 작성되어 있지만, **현재 FACN33WW 
 
     powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\tools\diagnose.ps1
 
-ACPI DSDT/SSDT 등 펌웨어 테이블 덤프:
+ACPI 테이블 Windows API 덤프 (동일 서명은 첫 테이블만 가져옴):
 
     py -3 .\tools\dump_acpi.py
+
+전체 DSDT/SSDT 수집은 Ubuntu Live USB로 노트북을 직접 부팅한 후 (WSL이 아님) 다음 스크립트를 실행하십시오.
+
+    bash ./tools/dump_linux_acpi.sh
+
+생성되는 `ThinkBook_20VF_ACPI_Linux_*.tar.gz`에는 Linux가 노출한 DSDT와 모든 SSDT 파일이 포함됩니다.
+
+Lenovo VPC, SuperIO 및 ITS 드라이버 파일 수집 (읽기 전용):
+
+    powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\tools\collect_lenovo_drivers.ps1
+
+생성되는 `Lenovo_20VF_DriverDump_*.zip`에는 `AcpiVpc.sys`, `spio.sys`, `LNBITSSvc.exe`, 관련 INF 파일의 복사본과 버전/서명/SHA-256 정보가 포함됩니다. 드라이버를 시작하거나 중지하지 않습니다.
 
 Lenovo ACPI Virtual Power Controller의 EnergyDrv 읽기 전용 확인:
 

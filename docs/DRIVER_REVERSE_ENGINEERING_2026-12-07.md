@@ -80,7 +80,23 @@ Lenovo의 Intelligent Cooling 안내도 Quiet/Balanced/Performance 모드를 팬
 
 즉 포트 및 메모리 영역에 대한 저수준 읽기/쓰기 경로를 포함합니다. 그러나 이 문자열만으로 ThinkBook 20VF의 EC 주소, 팬 PWM 주소 또는 쓰기 안전성을 알 수 없습니다. 현재 서비스 상태도 Stopped입니다. 확인되지 않은 주소에 쓰거나 시험 삼아 이 드라이버를 시작하지 않습니다.
 
-## 5. 현재 결론
+## 5. Lenovo EC fan_mode 경로와 기존 원시값 재해석
+
+Linux 커널의 `ideapad-laptop` 구현에서 다음 EC 명령이 확인됩니다.
+
+- `VPCCMD_R_FAN = 0x2B`: 현재 fan-mode 값을 읽음
+- `VPCCMD_W_FAN = 0x22`: fan-mode 값을 기록
+- 읽기 기능은 `fan_mode_show()`에서 숫자 상태를 그대로 반환합니다.
+- 쓰기 기능은 `fan_mode_store()`에서 상태값 0, 1, 2, 4를 허용하고 3은 거부합니다.
+- 이 기능은 `VPCCMD_R_FAN` 읽기가 성공한 모델에만 노출됩니다.
+
+업로드된 이 노트북의 `AcpiVpc.sys` IOCTL 분기를 정적으로 확인하면 `0x831020C4` 요청의 selector 14가 EC 명령 `0x2B`로 변환됩니다. `tools/probe_energydrv.py`가 사용하던 selector가 바로 14입니다. 따라서 앞서 이 실기기에서 읽힌 원시값 `0`은 RPM이나 PWM 비율이 아니라, Linux의 `VPCCMD_R_FAN`와 대응하는 **EC fan-mode/status 값 0**으로 해석하는 것이 타당합니다.
+
+이는 ThinkBook 20VF에 Lenovo의 불연속 fan_mode 인터페이스가 있을 가능성을 크게 높입니다. 그러나 숫자 0/1/2/4 각각의 사용자 친화적 이름과 실제 팬 반응, 그리고 Windows의 쓰기 요청 구조는 아직 이 모델에서 검증하지 않았습니다. 특히 이 인터페이스는 0~100% 연속 PWM 제어가 아닙니다. `VPCCMD_W_FAN` 명령을 Windows에서 어떻게 안전하게 호출할지 확정하기 전까지 어떤 쓰기 IOCTL도 시험하지 않습니다.
+
+참고: [Linux ideapad-laptop fan_mode 구현](https://linux.googlesource.com/linux/kernel/git/torvalds/linux/%2B/482deed9dfa065cf3f68372dadac857541c7d504/drivers/platform/x86/ideapad-laptop.c) — `VPCCMD_R_FAN/W_FAN`, `fan_mode_show/store`, `ideapad_check_features` 참조.
+
+## 6. 현재 결론
 
 1. 이 노트북에서 ACPIVPC/EnergyDrv는 실제로 설치되어 동작하며, 상태 조회 요청도 응답합니다.
 2. Lenovo ITS 서비스에는 DYTC 모드 설정 및 SMTF ACPI 요청 코드가 들어 있습니다. ACPIVPC에는 별도로 ITHC 요청 분기가 있지만, 서비스의 호출 여부는 아직 확인되지 않았습니다.
@@ -89,7 +105,7 @@ Lenovo의 Intelligent Cooling 안내도 Quiet/Balanced/Performance 모드를 팬
 5. SuperIO는 저수준 I/O 쓰기 기능을 포함하지만, 현재 팬 제어에 사용할 수 있다는 근거가 없습니다.
 6. 따라서 이 드라이버 덤프만으로는 실기기에서 안전하게 쓸 수 있는 0~100% 팬 PWM 백엔드가 확인되지 않았습니다.
 
-## 6. 다음 조사
+## 7. 다음 조사
 
 DYTC QUERY가 활성화된 상태이므로 다음에는 Windows에서 `py -3 tools/probe_dytc_mode.py`를 실행해 DYTC GET(명령값 2)으로 현재 function/mode 필드를 읽습니다. 이 검사기는 GET만 전송하고 SET/RESET 명령을 보내지 않습니다. Linux 구현의 필드 매핑에 따르면 function은 STD/CQL/MMC, mode는 Performance/Quiet/Balanced에 대응합니다. 다만 ThinkBook 펌웨어의 출력이 정의와 일치하는지 확인하기 전에는 임의로 해석하지 않습니다. 이 기능은 지원되더라도 팬 PWM 퍼센트 제어를 의미하지 않습니다.
 

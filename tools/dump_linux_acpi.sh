@@ -9,7 +9,7 @@ if [[ ! -d "$TABLE_ROOT" ]]; then
 fi
 
 STAMP="$(date +%Y%m%d_%H%M%S)"
-ARCHIVE="$HOME/ThinkBook_20VF_ACPI_Linux_\${STAMP}.tar.gz"
+ARCHIVE="$HOME/ThinkBook_20VF_ACPI_Linux_$STAMP.tar.gz"
 MANIFEST="$(mktemp)"
 
 {

@@ -17,6 +17,7 @@ IOCTL_DYTC = 0x8310213C
 
 DYTC_CMD_GET = 2
 DYTC_CMD_RESET = 0x1FF
+DYTC_FUNCTION_STD = 0
 DYTC_FUNCTION_MMC = 11
 DYTC_MODE_BALANCED = 15
 DYTC_MODE_QUIET = 3
@@ -189,8 +190,10 @@ def main() -> int:
         print(f"DYTC after RESET: 0x{balanced_raw:08X}")
         print(f"Function={balanced_function}, mode={balanced_mode}")
 
+        # DYTC RESET intentionally returns to standard function (STD=0),
+        # while the balanced/default mode field is 0xF (15).
         if (
-            balanced_function != DYTC_FUNCTION_MMC
+            balanced_function != DYTC_FUNCTION_STD
             or balanced_mode != DYTC_MODE_BALANCED
         ):
             print("Balanced profile was not confirmed by DYTC GET.")

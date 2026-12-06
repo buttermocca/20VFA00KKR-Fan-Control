@@ -10,7 +10,11 @@ fi
 
 STAMP="$(date +%Y%m%d_%H%M%S)"
 ARCHIVE="$HOME/ThinkBook_20VF_ACPI_Linux_$STAMP.tar.gz"
-MANIFEST="$(mktemp)"
+STAGING="$(mktemp -d)"
+trap 'rm -rf "$STAGING"' EXIT
+
+sudo cp -a "$TABLE_ROOT/." "$STAGING/"
+sudo chown -R "$(id -u):$(id -g)" "$STAGING"
 
 {
     echo "ThinkBook 14 G2 ARE / 20VF ACPI table dump"
@@ -19,17 +23,15 @@ MANIFEST="$(mktemp)"
     echo "Method: read-only Linux ACPI sysfs files"
     echo "No ACPI methods or EC registers were invoked."
     echo
-    find "$TABLE_ROOT" -type f -printf '%P\t%s bytes\n' | sort
-} > "$MANIFEST"
+    find "$STAGING" -type f ! -name "MANIFEST.txt" -printf '%P\t%s bytes\n' | sort
+} > "$STAGING/MANIFEST.txt"
 
-sudo tar -czf "$ARCHIVE" -C "$TABLE_ROOT" .
-sudo chown "$(id -u):$(id -g)" "$ARCHIVE"
+tar -czf "$ARCHIVE" -C "$STAGING" .
 
 echo "ACPI table dump created:"
 echo "$ARCHIVE"
 echo
 echo "Table file inventory:"
-cat "$MANIFEST"
-rm -f "$MANIFEST"
+cat "$STAGING/MANIFEST.txt"
 echo
 echo "This includes DSDT and every SSDT file exposed by the running Linux kernel."

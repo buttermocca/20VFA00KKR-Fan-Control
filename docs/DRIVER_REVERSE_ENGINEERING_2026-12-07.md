@@ -89,6 +89,8 @@ Lenovo의 Intelligent Cooling 안내도 Quiet/Balanced/Performance 모드를 팬
 
 ## 6. 다음 조사
 
+먼저 Windows에서 관리자 권한으로 `py -3 tools/probe_dytc.py`를 실행해 DYTC QUERY(명령값 0) 응답을 읽을 수 있습니다. 이 스크립트는 `0x8310213C`로 ACPI `DYTC` 메서드에 조회 요청만 보내며 SET/RESET이나 팬 제어 명령은 보내지 않습니다. 응답의 활성화 비트와 프로토콜 버전 필드를 확인하면 이 펌웨어에서 프로파일 인터페이스를 사용할 수 있는지 판단하는 데 도움이 됩니다. 이 기능은 지원되더라도 팬 PWM 퍼센트 제어를 의미하지 않습니다.
+
 가장 중요한 미확인 자료는 Windows에서 빠진 DSDT와 중복 SSDT의 전체 목록입니다. Ubuntu Live USB에서 노트북을 직접 부팅해 `tools/dump_linux_acpi.sh`로 전체 AML을 수집해야 합니다. ACPI AML에 팬 장치, EC operation region, 팬 제어 메서드 또는 열영역이 나타나는지 확인한 뒤에만 추가 백엔드 구현을 판단합니다.
 
 실제 팬 제어 기능을 확인하기 전까지 GUI 슬라이더를 활성화하거나 0~100% 목표가 작동한다고 표시하지 않습니다.

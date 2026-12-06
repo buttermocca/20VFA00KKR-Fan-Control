@@ -132,6 +132,13 @@ ACPI 테이블 Windows API 덤프 (동일 서명은 첫 테이블만 가져옴):
 
     py -3 .\tools\dump_acpi.py
 
+Ubuntu Live USB에서 Lenovo Linux 드라이버의 실제 지원 여부를 읽기 전용으로 확인할 수 있습니다. 먼저 다음 명령으로 upstream 드라이버를 로드한 다음 프로젝트의 검사 스크립트를 실행하십시오.
+
+    sudo modprobe ideapad_laptop
+    bash ./tools/probe_linux_controls.sh
+
+이 스크립트는 sysfs의 `fan_mode`와 `platform_profile` 값 및 선택지를 읽기만 합니다. 팬 모드나 프로파일을 변경하지 않습니다. `fan_mode`가 노출되면 Linux 드라이버가 R_FAN 읽기 경로를 지원한다고 판정했다는 뜻입니다.
+
 전체 DSDT/SSDT 수집은 Ubuntu Live USB로 노트북을 직접 부팅한 후 (WSL이 아님) 다음 스크립트를 실행하십시오.
 
     bash ./tools/dump_linux_acpi.sh

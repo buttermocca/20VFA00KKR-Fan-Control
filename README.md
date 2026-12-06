@@ -49,7 +49,9 @@ DYTC read-only 검사도 실기기에서 성공했습니다.
 
 Linux 커널의 [Lenovo ideapad-laptop 구현](https://linux.googlesource.com/linux/kernel/git/torvalds/linux/%2B/482deed9dfa065cf3f68372dadac857541c7d504/drivers/platform/x86/ideapad-laptop.c)은 `VPCCMD_R_FAN=0x2B`로 fan_mode를 읽고 `VPCCMD_W_FAN=0x22`로 값을 기록합니다. 쓰기 가능한 숫자 상태는 0, 1, 2, 4이며 3은 거부됩니다. Linux 드라이버는 이 값을 RPM이나 PWM 퍼센트로 취급하지 않습니다.
 
-이 ThinkBook의 `AcpiVpc.sys`는 read IOCTL `0x831020C4`에서 selector 14를 EC 명령 `0x2B`로 변환합니다. 이전 실기기 출력 `Raw state value: 0`은 이에 따라 **fan_mode 코드 0**으로 해석할 수 있습니다. `0x831020C0`에 후보 NORMAL 입력 `[6, 1, 0]`을 전송한 시험도 드라이버 성공 및 사후 읽기값 0을 확인했습니다. 다만 이 결과는 동일한 EC 값을 다시 읽었다는 뜻이지 팬 회전의 물리적 변화를 증명하지 않습니다. FAST 입력 `[6, 1, 1]`과 상태 2/4의 실제 동작은 아직 실기기에서 검증되지 않았습니다. 0~100% 수동 PWM 제어와는 별개의 기능입니다.
+현재 upstream Linux 드라이버는 `R_FAN` 읽기 요청이 성공할 때 `features.fan_mode`를 활성화하고 sysfs `fan_mode` 속성을 노출합니다. 이 ThinkBook에서도 Windows를 통한 대응 R_FAN 읽기가 성공했으므로 Linux에서도 지원 속성이 노출될 가능성이 있습니다. 다만 실제 20VF에서 Linux로 부팅해 확인한 결과는 아직 없습니다.
+
+이 ThinkBook의 `AcpiVpc.sys`는 read IOCTL `0x831020C4`에서 selector 14를 EC 명령 `0x2B`로 변환합니다. 이전 실기기 출력 `Raw state value: 0`은 이에 따라 **fan_mode 코드 0**으로 해석할 수 있습니다. `0x831020C0`에 후보 NORMAL 입력 `[6, 1, 0]`을 전송한 시험은 드라이버 성공 및 사후 읽기값 0을 확인했습니다. FAST 입력 `[6, 1, 1]`을 13회 전송한 제한 시험에서는 R_FAN 값이 바뀌지 않았고 NORMAL 복귀 후에도 0이었습니다. 실제 팬 소음/풍량 변화는 별도로 확인되지 않았으며, 상태 2/4도 시험하지 않았습니다. 0~100% 수동 PWM 제어와는 별개의 기능입니다.
 
 ## 단발성 NORMAL 쓰기 사전검사
 
@@ -63,7 +65,7 @@ Linux 커널의 [Lenovo ideapad-laptop 구현](https://linux.googlesource.com/li
 
 이 첫 단계는 사전 읽기값이 이전 검사와 같은 `0`일 때만 진행하고, `0x831020C0`에 단 한 번 `[6, 1, 0]`을 전달합니다. 쓰기 후 `R_FAN`을 다시 읽어 이전 값과 일치하는지 검사합니다. 값이 다르거나 읽기 검증이 실패하면 가능한 범위에서 사전값 0을 다시 쓰고 복구를 확인합니다. 처음 읽은 값이 0이 아니면 아무것도 쓰지 않고 종료합니다.
 
-이 테스트는 Lenovo 공개 플러그인이 `mode=0`을 NORMAL로 사용하는 사실에 기초한 후보 테스트이며, 팬의 물리적 회전 변화나 PWM 제어를 입증하지 않습니다. 이어지는 짧은 FAST 펄스 시험은 `tools/test_fast_pulse.py`에서 별도로 수행하며, NORMAL 자동 복귀를 확인하도록 구성했습니다.
+이 테스트는 Lenovo 공개 플러그인이 `mode=0`을 NORMAL로 사용하는 사실에 기초한 후보 테스트이며, 사후 상태값이 0으로 유지된 결과만으로 팬의 물리적 회전 변화나 PWM 제어를 입증하지 않습니다. 짧은 FAST 펄스 시험은 아래 별도 절차로 실기기에서 수행했고, NORMAL 자동 복귀를 확인했습니다.
 
 ## 짧은 FAST 펄스 시험 (자동 NORMAL 복귀)
 

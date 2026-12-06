@@ -100,6 +100,21 @@ Linux 커널의 구현도 `VPCCMD_W_FAN=0x22`를 fan_mode 쓰기 명령으로 �
 
 참고: [Linux ideapad-laptop fan_mode 구현](https://linux.googlesource.com/linux/kernel/git/torvalds/linux/%2B/482deed9dfa065cf3f68372dadac857541c7d504/drivers/platform/x86/ideapad-laptop.c) — `VPCCMD_R_FAN/W_FAN`, `fan_mode_show/store`, `ideapad_check_features` 참조.
 
+## 6. Windows W_FAN 쓰기 IOCTL의 입력 구조
+
+실제 `AcpiVpc.sys` x64 디스어셈블리에서 `0x831020C0` 분기는 입력 버퍼 길이가 최소 12바이트인지 확인한 후 첫 DWORD의 selector를 비교합니다. selector 6은 내부 EC 명령 `0x22`로 매핑됩니다. 이후 입력 버퍼 offset +8의 첫 바이트를 EC 데이터로 전달합니다. 공개 Lenovo 플러그인이 사용하는 3-DWORD 구조 `[6, 1, mode]`와 일치합니다.
+
+따라서 첫 시험은 공개 플러그인에서 NORMAL로 사용하는 mode 값 0을 단 한 번 보내고, 직후 `R_FAN` 상태를 재조회하는 방식으로 구성했습니다. `tools/test_fan_mode.py`는 다음 조건을 강제합니다.
+
+- 기본 실행은 읽기 전용입니다.
+- 쓰기는 `--set-normal --confirm`을 모두 지정해야 합니다.
+- 쓰기 전 사전 상태가 이전 실기기 결과와 같은 0일 때만 실행합니다. 다른 값이면 쓰지 않고 중단합니다.
+- 쓰기 버퍼는 정확히 12바이트 `[6, 1, 0]`입니다.
+- 쓰기 후 `R_FAN`을 읽습니다. 값이 다르거나 읽기에 실패하면 사전값 0을 다시 요청하고 읽기 복구를 시도합니다.
+- 이 첫 단계에는 FAST 값 1이나 상태 2/4를 보내는 코드가 없습니다.
+
+이 도구는 Windows에서 실제 쓰기 요청을 시험하기 위한 단계별 검사기이며 아직 ThinkBook 실기기에서 실행되지 않았습니다. IOCTL 성공 및 같은 상태값 재조회가 확인되더라도 이는 명령 처리와 상태 유지에 대한 증거일 뿐, 물리적인 팬 회전 변화나 PWM 제어를 입증하지 않습니다. 복구는 최선의 시도이며 시스템 강제 종료/전원 차단 상황까지 보장하지 않습니다.
+
 ## 6. 현재 결론
 
 1. 이 노트북에서 ACPIVPC/EnergyDrv는 실제로 설치되어 동작하며, 상태 조회 요청도 응답합니다.
@@ -109,7 +124,7 @@ Linux 커널의 구현도 `VPCCMD_W_FAN=0x22`를 fan_mode 쓰기 명령으로 �
 5. SuperIO는 저수준 I/O 쓰기 기능을 포함하지만, 현재 팬 제어에 사용할 수 있다는 근거가 없습니다.
 6. 따라서 이 드라이버 덤프만으로는 실기기에서 안전하게 쓸 수 있는 0~100% 팬 PWM 백엔드가 확인되지 않았습니다.
 
-## 7. 다음 조사
+## 8. 다음 조사
 
 DYTC QUERY가 활성화된 상태이므로 다음에는 Windows에서 `py -3 tools/probe_dytc_mode.py`를 실행해 DYTC GET(명령값 2)으로 현재 function/mode 필드를 읽습니다. 이 검사기는 GET만 전송하고 SET/RESET 명령을 보내지 않습니다. Linux 구현의 필드 매핑에 따르면 function은 STD/CQL/MMC, mode는 Performance/Quiet/Balanced에 대응합니다. 다만 ThinkBook 펌웨어의 출력이 정의와 일치하는지 확인하기 전에는 임의로 해석하지 않습니다. 이 기능은 지원되더라도 팬 PWM 퍼센트 제어를 의미하지 않습니다.
 

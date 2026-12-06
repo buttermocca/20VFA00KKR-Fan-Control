@@ -97,6 +97,12 @@ Lenovo ACPI Virtual Power Controller의 EnergyDrv 읽기 전용 확인:
 
 이 명령은 장치 핸들 오픈 및 상태 조회(IOCTL 0x831020C4)만 수행하며 팬 모드 변경(IOCTL 0x831020C0)은 호출하지 않습니다. 반환되는 숫자는 RPM이나 퍼센트가 아니라 드라이버의 원시 상태 값입니다.
 
+현재 열관리 프로파일 조회 (읽기 전용):
+
+    py -3 .\tools\probe_dytc_mode.py
+
+이 검사는 DYTC GET 명령값 2만 전송해 현재 function/mode 필드를 읽습니다. SET 및 RESET 명령은 전송하지 않습니다. Linux 커널의 DYTC 필드 정의에 따라 function은 STD/CQL/MMC, mode는 Performance/Quiet/Balanced로 표시합니다. 출력이 Unknown이면 임의로 매핑하지 말고 원시값을 공유하십시오.
+
 Lenovo DYTC 기능/버전 조회 (읽기 전용):
 
     py -3 .\tools\probe_dytc.py

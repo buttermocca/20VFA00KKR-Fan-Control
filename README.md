@@ -25,6 +25,12 @@ Windows 11용 단일 팬 수동 속도 제어 GUI입니다. 대상 기기는 Len
 - `SuperIO` (Lenovo ASD HWM / `spio.sys`)는 설치되어 있으나 진단 시 `Stopped`
 - `Win32_Fan`의 "냉각 장치" 인스턴스는 있으나 `DesiredSpeed`와 `VariableSpeed` 값은 비어 있음
 
+DYTC read-only 검사도 실기기에서 성공했습니다.
+
+- QUERY 원시값: `0x50000101` — enabled=1, revision=5, subrevision=0
+- GET 원시값: `0x08003B01`
+- Linux DYTC 필드 정의에 따른 현재 function/mode: `MMC (desk) / Quiet (low power)`
+
 `tools/probe_energydrv.py`에서 사용한 IOCTL `0x831020C4`의 selector 14는 이 `AcpiVpc.sys` 바이너리에서 EC 명령 `0x2B`로 매핑됩니다. Linux 커널의 Lenovo `ideapad-laptop` 구현은 `0x2B`를 `VPCCMD_R_FAN`으로 정의하고 현재 fan_mode 상태를 읽는 데 사용합니다. 따라서 사용자 노트북에서 반환된 원시값 `0`은 RPM이나 퍼센트가 아니라 EC fan-mode/status 코드 0으로 해석하는 것이 타당합니다.
 
 Linux 구현은 별도로 `VPCCMD_W_FAN = 0x22`를 사용해 fan_mode를 쓰며 숫자 상태 0, 1, 2, 4를 허용하고 3을 거부합니다. 업로드된 `AcpiVpc.sys`의 `0x831020C0` 분기는 selector 6을 EC 명령 `0x22`로 매핑합니다. 공개 [FanControl Lenovo 플러그인](https://github.com/jiarandiana0307/FanControl.LenovoPlugin/blob/master/LenovoFanControlSensor.cs)은 이 IOCTL에 `[6, 1, mode]`를 보내며 mode 0=NORMAL, 1=FAST로 사용합니다. FAST를 약 8.98초 유지한 뒤 NORMAL로 되돌리는 반복 동작이므로 0~100% PWM 제어가 아닙니다. 또한 플러그인은 먼저 NORMAL을 기록한 뒤 읽기 값을 정상 기준으로 저장하므로, 현재 읽은 원시값 0만으로 정상 모드라고 단정할 수 없습니다. 상태 2와 4의 실제 동작도 이 모델에서 검증되지 않았습니다. 2026-12-07 실기기에서 NORMAL 후보값 0을 한 번 전송했고, 드라이버는 성공을 반환했으며 사후 R_FAN도 0으로 유지됐습니다. FAST 후보값 1은 별도의 제한된 시험기로 검증할 예정입니다.
@@ -139,7 +145,7 @@ Lenovo DYTC 기능/버전 조회 (읽기 전용):
 
     py -3 .\tools\probe_dytc.py
 
-이 명령은 EnergyDrv의 IOCTL 0x8310213C에 DYTC QUERY 명령값 0만 전달합니다. Linux Lenovo DYTC 구현에서 QUERY(0)는 기능 활성화 및 프로토콜 버전 확인용이며 SET/RESET 명령을 전송하지 않습니다. 따라서 Quiet/Balanced/Performance 모드를 변경하지 않습니다. 이 노트북 펌웨어가 동일한 DYTC 응답 형식을 지원하는지는 실제 출력으로 확인해야 합니다.
+이 명령은 EnergyDrv의 IOCTL 0x8310213C에 DYTC QUERY 명령값 0만 전달합니다. Linux Lenovo DYTC 구현에서 QUERY(0)는 기능 활성화 및 프로토콜 버전 확인용이며 SET/RESET 명령을 전송하지 않습니다. 20VF 실기기에서는 `0x50000101`을 반환해 enabled=1, revision=5, subrevision=0으로 확인됐습니다.
 
 저장소 루트에 생성되는 `ThinkBook_20VF_ACPI_*.zip`을 공유하면 AML의 WMI/ACPI 메서드를 분석할 수 있습니다. 덤프 도구는 Windows ACPI 테이블 조회 API만 사용하며 EC 레지스터에 접근하거나 쓰지 않습니다. Windows가 같은 서명의 여러 SSDT를 모두 제공하지 않을 수 있다는 점은 덤프 안에 기록됩니다.
 

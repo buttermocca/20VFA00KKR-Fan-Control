@@ -98,9 +98,9 @@ NORMAL 후보 쓰기 시험에서 읽기값이 0으로 유지된 다음 단계�
 
 ## 구현 상태
 
-기존 WMI 기반 0~100% 팬 슬라이더는 이 모델에서 필수 WMI 클래스가 없어 작동하지 않습니다. EnergyDrv의 R_FAN 읽기와 NORMAL 후보 쓰기 요청은 처리됐지만 FAST 후보 쓰기 13회 후에도 R_FAN 변화가 관찰되지 않았습니다. 반면 DYTC Quiet→Performance→Quiet 프로파일 전환은 실기기에서 확인됐고, 메인 GUI에 Quiet/Performance 프로파일 선택 기능을 통합했습니다. PWM/목표 RPM 수동 팬 제어는 미확인입니다.
+기존 WMI 기반 0~100% 팬 슬라이더는 이 모델에서 필수 WMI 클래스가 없어 작동하지 않습니다. EnergyDrv의 R_FAN 읽기와 NORMAL 후보 쓰기 요청은 처리됐지만 FAST 후보 쓰기 13회 후에도 R_FAN 변화가 관찰되지 않았습니다. 반면 DYTC Quiet→Performance→Quiet 전환과 RESET을 통한 Balanced 진입 및 Quiet 복귀는 실기기에서 확인됐고, 메인 GUI에 세 프로파일 선택 기능을 통합했습니다. PWM/목표 RPM 수동 팬 제어는 미확인입니다.
 
-현재 메인 `fan_control.py`는 DYTC QUERY/GET으로 현재 프로파일을 읽고, 검증된 Quiet / Performance / Balanced 상태에 맞는 SET 또는 RESET을 전송한 뒤 GET으로 결과를 재확인합니다. 변경 오류가 발생하면 직전의 검증된 프로파일로 복구를 시도합니다. 관리자 권한이 없으면 읽기 전용으로 동작합니다.
+현재 메인 `fan_control.py`는 DYTC QUERY/GET으로 현재 프로파일을 읽고, MMC(11)/Quiet(3), MMC(11)/Performance(2), STD(0)/Balanced(15)의 검증된 상태 조합을 표시합니다. Quiet/Performance는 각 SET 명령, Balanced는 RESET(0x1FF)을 사용하고 GET으로 결과를 재확인합니다. 변경 오류가 발생하면 직전의 검증된 프로파일로 복구를 시도합니다. 관리자 권한이 없으면 읽기 전용으로 동작합니다.
 
 현재 후속 작업은 DYTC 프로파일 세 가지의 GUI 상태 표시를 확인하고, Ubuntu Live USB에서 전체 DSDT/SSDT를 확보해 직접 팬 제어 메서드가 있는지 분석하는 것입니다. EC FAST 반복 시험은 R_FAN 값 변화가 없었으므로 재실행하지 않습니다.
 
@@ -116,7 +116,7 @@ NORMAL 후보 쓰기 시험에서 읽기값이 0으로 유지된 다음 단계�
 2. 최신 저장소 ZIP을 내려받아 압축 해제
 3. `run_as_admin.bat` 실행
 4. UAC 관리자 권한 요청 승인
-5. GUI에서 현재 DYTC 프로파일을 확인하고 검증된 Quiet 또는 Performance를 선택
+5. GUI에서 현재 DYTC 프로파일을 확인하고 Quiet, Balanced 또는 Performance를 선택
 
 직접 실행하려면 프로젝트 폴더에서 다음 명령을 사용합니다.
 

@@ -8,7 +8,9 @@ Windows 11용 단일 팬 수동 속도 제어 GUI입니다. 대상 기기는 Len
 
 `LENOVO_UTILITY_DATA` GUID(`CE6C0974-0407-4F50-88BA-4FC3B6559AD8`)는 Linux 커널에서 Lenovo Super Hotkey Utility WMI로 식별됩니다. 공개된 구현은 마이크/오디오 음소거 LED 제어에 사용합니다. 이 GUID의 `SetFeature` / `SetFeatureEx`에 임의 값을 전달해 팬 제어를 시도하지 마십시오. 이 저장소는 확인되지 않은 EC 주소나 WMI 명령을 임의로 호출하지 않습니다.
 
-현재 출력에서 특히 조사할 후보는 Lenovo Notebook ITS 서비스(`LITSSVC`)와 Lenovo ASD HWM의 `spio.sys`입니다. 둘 다 이름만으로 팬 PWM 쓰기 기능이 확인된 것은 아닙니다. 진단 스크립트는 해당 서비스의 실행 파일 경로/버전/서명과 ITS/Virtual Power Controller 드라이버 정보를 읽기 전용으로 수집합니다. 서비스를 시작하거나 설정을 바꾸지 않습니다.
+현재 출력에서 특히 조사할 후보는 Lenovo Notebook ITS 서비스(`LITSSVC`)와 Lenovo ACPI-Compliant Virtual Power Controller(`ACPIVPC`)입니다. 후자는 공개된 Lenovo 팬 제어 구현에서 `\\.\EnergyDrv` 장치를 제공합니다. 해당 프로젝트가 사용하는 읽기 IOCTL로 장치 응답을 확인하는 `tools/probe_energydrv.py`를 추가했습니다. 이 진단 코드는 `GENERIC_READ`로 장치를 열고 상태 조회 요청(`0x831020C4`)만 전송합니다. 속도 변경 IOCTL(`0x831020C0`)은 호출하지 않습니다.
+
+공개 구현은 이 경로를 최저/정상/최고의 세 가지 모드에 사용하며 정확한 PWM 퍼센트 제어를 제공하지 않습니다. 일부 ThinkBook 모델은 호환되지 않는다고 보고되어 있어, 20VF에서 동작하는지는 먼저 읽기 전용으로 확인해야 합니다. Lenovo ASD HWM의 `spio.sys`도 조사 후보로 남겨 두되, 파일명만으로 팬 제어 기능을 추정하거나 드라이버를 수동 시작하지 마십시오. 진단 스크립트는 LITSSVC와 SuperIO 서비스 실행 파일의 경로/버전/서명 및 ITS/VPC 드라이버 정보를 읽기 전용으로 수집합니다. 서비스를 시작하거나 설정을 바꾸지 않습니다.
 
 다음 조사 단계는 이 모델의 실제 DSDT/SSDT ACPI 메서드와 설치된 Lenovo 열관리 드라이버를 읽기 전용으로 확인하는 것입니다. 진단 스크립트가 확장되었으며 ACPI 테이블 추출 도구도 추가했습니다.
 
@@ -53,6 +55,12 @@ GUI와 RPM 환산 단위 테스트는 작성되어 있지만, **현재 FACN33WW 
 ACPI DSDT/SSDT 등 펌웨어 테이블 덤프:
 
     py -3 .\tools\dump_acpi.py
+
+Lenovo ACPI Virtual Power Controller의 EnergyDrv 읽기 전용 확인:
+
+    py -3 .\tools\probe_energydrv.py
+
+이 명령은 장치 핸들 오픈 및 상태 조회(IOCTL 0x831020C4)만 수행하며 팬 모드 변경(IOCTL 0x831020C0)은 호출하지 않습니다. 반환되는 숫자는 RPM이나 퍼센트가 아니라 드라이버의 원시 상태 값입니다.
 
 저장소 루트에 생성되는 `ThinkBook_20VF_ACPI_*.zip`을 공유하면 AML의 WMI/ACPI 메서드를 분석할 수 있습니다. 덤프 도구는 Windows ACPI 테이블 조회 API만 사용하며 EC 레지스터에 접근하거나 쓰지 않습니다. Windows가 같은 서명의 여러 SSDT를 모두 제공하지 않을 수 있다는 점은 덤프 안에 기록됩니다.
 

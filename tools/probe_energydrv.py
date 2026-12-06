@@ -10,10 +10,13 @@ GENERIC_READ = 0x80000000
 OPEN_EXISTING = 3
 FILE_ATTRIBUTE_NORMAL = 0x80
 
-# Reverse-engineered read-state request used by the public Lenovo-Fan-Control
-# project. This probe deliberately does NOT send its write/control IOCTL.
-IOCTL_READ_FAN_STATE = 0x831020C4
-READ_STATE_SELECTOR = 14
+# ACPIVPC maps selector 14 to EC command 0x2B. The upstream Linux
+# ideapad-laptop driver names 0x2B VPCCMD_R_FAN and exposes it as fan_mode.
+# This is a discrete EC fan-mode/status code, not a tachometer RPM value.
+# The probe uses read-only IOCTL 0x831020C4; it never sends a write request.
+IOCTL_READ_EC_DATA = 0x831020C4
+EC_READ_SELECTOR_FAN = 14
+EC_COMMAND_R_FAN = 0x2B
 
 
 def main() -> int:
@@ -54,7 +57,8 @@ def main() -> int:
 
     print("Lenovo EnergyDrv read-only probe")
     print(f"Device: {DEVICE_PATH}")
-    print(f"IOCTL: 0x{IOCTL_READ_FAN_STATE:08X} (read-state request only)")
+    print(f"IOCTL: 0x{IOCTL_READ_EC_DATA:08X} (read-only EC data)")
+    print(f"EC selector: {EC_READ_SELECTOR_FAN} -> command 0x{EC_COMMAND_R_FAN:02X} (R_FAN)")
     print("No fan mode change/write IOCTL will be sent.")
 
     handle = create_file(
@@ -75,13 +79,13 @@ def main() -> int:
         return 2
 
     try:
-        request = wintypes.DWORD(READ_STATE_SELECTOR)
+        request = wintypes.DWORD(EC_READ_SELECTOR_FAN)
         response = wintypes.DWORD(0)
         bytes_returned = wintypes.DWORD(0)
 
         ok = device_io_control(
             handle,
-            IOCTL_READ_FAN_STATE,
+            IOCTL_READ_EC_DATA,
             ctypes.byref(request),
             ctypes.sizeof(request),
             ctypes.byref(response),
@@ -92,13 +96,15 @@ def main() -> int:
 
         if not ok:
             error = ctypes.get_last_error()
-            print(f"Read-state IOCTL failed: WinError {error}: {ctypes.FormatError(error).strip()}")
+            print(f"Read-only EC query failed: WinError {error}: {ctypes.FormatError(error).strip()}")
             return 3
 
-        print("Read-state IOCTL: SUCCESS")
+        print("R_FAN read: SUCCESS")
         print(f"Bytes returned: {bytes_returned.value}")
-        print(f"Raw state value: {response.value} (0x{response.value:08X})")
-        print("This raw value is not an RPM or a percentage.")
+        print(f"Fan-mode code: {response.value} (0x{response.value:08X})")
+        print("This is the EC fan-mode/status code, not RPM or PWM percentage.")
+        print("The upstream Linux interface accepts 0, 1, 2, and 4 for writes;")
+        print("it does not assign names to each numeric state in this driver.")
         print("No fan settings were changed.")
         return 0
     finally:

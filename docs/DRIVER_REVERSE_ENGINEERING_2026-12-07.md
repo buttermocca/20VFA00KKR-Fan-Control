@@ -1,0 +1,95 @@
+# Lenovo 20VF 드라이버 정적 분석 메모
+
+분석일: 2026-12-07  
+대상 장치: ThinkBook 14 G2 ARE / 20VF / FACN33WW V1.16  
+근거: 사용자가 업로드한 `Lenovo_20VF_DriverDump_20261207_010130.zip`의 바이너리·INF 및 Windows 진단 결과
+
+## 1. 덤프 파일 식별
+
+| 파일 | 크기 | SHA-256 | 확인 내용 |
+|---|---:|---|---|
+| `AcpiVpc.sys` | 52,800 B | `c02b879e601c1689425bdd71ec6fc2ccf66d75436e973ab4f209d45473e58c95` | Lenovo ACPI Virtual Power Controller, 버전 15.11.30.14 |
+| `LNBITSSvc.exe` | 1,831,672 B | `5f1756f0244292e59655229ca986fbc3912d29f7f1bad4540018e9ef525b0915` | Lenovo Notebook ITS Service, 버전 4.1.21.18 |
+| `spio.sys` | 11,848 B | `cbc20b73f9591d7c89b9c8220fc1a80cbb3bee64b9e1f980f79ba9f267f419a7` | Lenovo ASD HWM driver, 현재 장치에서는 Stopped |
+| `oem130.inf` | 3,152 B | `f6947dad3150f4222f76e8c9de53023010ee65b91682eb104689c65189b1b17c` | ACPIVPC 드라이버 설치 INF |
+| `oem24.inf` | 1,767 B | `d13610a87cada05b42bbbb139fd7356e72740cd897bd8e2eeeef363f65f8da9c` | LNBITS/ITS 설치 INF |
+
+모든 분석은 바이너리의 정적 문자열·PE import·x64 분기 코드를 확인하는 방식으로 진행했습니다. 장치에 IOCTL을 추가 전송하거나 드라이버를 시작·중지하지 않았습니다.
+
+## 2. ACPIVPC / EnergyDrv 인터페이스
+
+`AcpiVpc.sys`에는 `\\Device\\EnergyDrv`와 `\\DosDevices\\EnergyDrv`가 존재합니다. 드라이버는 `DeviceIoControl` 요청을 다수의 IOCTL 분기로 처리합니다. 단순히 팬 상태만 읽는 전용 장치는 아닙니다.
+
+### 2.1 IOCTL 0x831020C4
+
+- 4바이트 입력값을 받아 EC/VPC 명령으로 변환한 뒤 결과 DWORD를 반환하는 분기가 확인됩니다.
+- 기존 실기기 진단에서 입력값 14를 전달했을 때 IOCTL 자체는 성공하고 4바이트 원시값 0을 반환했습니다.
+- 이 원시값을 RPM, 퍼센트, 팬 정지, 정상 모드로 해석할 근거는 아직 없습니다.
+- 이 요청은 읽기 진단 용도로만 사용합니다.
+
+### 2.2 IOCTL 0x831020C0
+
+- 드라이버는 12바이트 입력을 요구하며 입력 명령 ID 일부를 VPC/EC 명령으로 매핑합니다.
+- 공개된 Lenovo 팬 유틸리티는 이 IOCTL에 `[6, 1, mode]` 형태를 전달해 NORMAL/FAST 동작을 시도합니다.
+- 해당 공개 프로젝트의 설명상 고속 팬 동작은 약 9초 작동 후 약 2초 멈추는 Dust Removal 사이클을 반복하는 방식입니다.
+- 따라서 이것은 지속적인 임의 PWM 퍼센트 제어로 간주할 수 없습니다.
+- 이 프로젝트는 20VF에서 이 IOCTL을 실험적으로 호출하지 않습니다.
+
+### 2.3 IOCTL 0x8310213C — DYTC
+
+정적 디스어셈블리에서 이 분기는 4바이트 입력값을 받아 내부 헬퍼를 호출합니다. 헬퍼가 Windows ACPI 평가 요청(`IOCTL_ACPI_EVAL_METHOD`)에 `DYTC` 메서드 이름과 전달받은 정수 인수를 넣는 것이 확인됩니다.
+
+따라서 이 요청은 팬 듀티를 직접 쓰는 PWM 인터페이스가 아니라 Lenovo DYTC(Dynamic Thermal Control) ACPI 경로입니다. Linux 커널의 Lenovo 플랫폼 프로파일 구현도 DYTC 명령을 기능/모드 설정 및 현재 모드 조회 용도로 정의합니다. 실제 20VF에서 어떤 프로파일 값이 유효한지는 별도 펌웨어 검증이 필요합니다.
+
+### 2.4 IOCTL 0x83102140 — ITHC
+
+이 분기는 4바이트 입력과 최소 0x53바이트 출력 버퍼를 요구합니다. 내부 ACPI 평가 요청에 `ITHC` 메서드 이름과 입력 정수를 전달합니다.
+
+같은 버전의 `LNBITSSvc.exe`에는 `ITHC DeviceIoControl input/output`, `ITHC Method error`, `CB ITHC GetTemp error` 등의 로그 문자열이 있고, 실제로 IOCTL 0x83102140을 호출하는 코드가 확인됩니다. 따라서 ITS 서비스의 ITHC 사용은 온도 데이터 취득 경로와 연결된 정황이 강합니다. 이것을 팬 속도 쓰기 기능으로 해석하지 않습니다.
+
+## 3. LITSSVC의 역할에 대한 정황
+
+`LNBITSSvc.exe`에서 다음 문자열이 확인됩니다.
+
+- `DYTC_CMD_SET`
+- `Set Intelligent Cooling Mode`
+- `cooling boost`
+- `AcpiVpc`
+- `ITHC GetTemp`
+
+바이너리는 0x8310213C(DYTC)와 0x83102140(ITHC) IOCTL 사용 코드를 포함합니다. 따라서 ITS 서비스가 열관리 모드 전환과 온도 취득을 다룬다는 정황은 확인됩니다. 하지만 이것은 서비스가 팬 PWM 레지스터를 직접 설정한다는 증거가 아닙니다.
+
+Lenovo의 Intelligent Cooling 안내도 Quiet/Balanced/Performance 모드를 팬 동작과 성능을 함께 조정하는 열관리 프리셋으로 설명합니다. 프리셋 선택과 0~100% 수동 팬 제어는 구분해야 합니다.
+
+## 4. SuperIO(spio.sys) 주의
+
+`spio.sys` 문자열에는 다음과 같은 요청 이름이 있습니다.
+
+- `IOCTL_SPIO_READPORTUCHAR/USHORT/ULONG`
+- `IOCTL_SPIO_WRITEPORTUCHAR/USHORT/ULONG`
+- `IOCTL_SPIO_READMEMUCHAR/USHORT/ULONG`
+- `IOCTL_SPIO_WRITEMEMUCHAR/USHORT/ULONG`
+
+즉 포트 및 메모리 영역에 대한 저수준 읽기/쓰기 경로를 포함합니다. 그러나 이 문자열만으로 ThinkBook 20VF의 EC 주소, 팬 PWM 주소 또는 쓰기 안전성을 알 수 없습니다. 현재 서비스 상태도 Stopped입니다. 확인되지 않은 주소에 쓰거나 시험 삼아 이 드라이버를 시작하지 않습니다.
+
+## 5. 현재 결론
+
+1. 이 노트북에서 ACPIVPC/EnergyDrv는 실제로 설치되어 동작하며, 상태 조회 요청도 응답합니다.
+2. Lenovo ITS 서비스에는 DYTC 모드 설정 및 ITHC 온도 취득 코드가 들어 있습니다.
+3. DYTC는 열관리/플랫폼 프로파일 인터페이스이며 직접적인 0~100% PWM 명령으로 확인되지 않았습니다.
+4. 공개된 EnergyDrv 팬 제어 예제의 Dust Removal 사이클은 요청한 연속 수동 속도 제어에 해당하지 않습니다.
+5. SuperIO는 저수준 I/O 쓰기 기능을 포함하지만, 현재 팬 제어에 사용할 수 있다는 근거가 없습니다.
+6. 따라서 이 드라이버 덤프만으로는 실기기에서 안전하게 쓸 수 있는 0~100% 팬 PWM 백엔드가 확인되지 않았습니다.
+
+## 6. 다음 조사
+
+가장 중요한 미확인 자료는 Windows에서 빠진 DSDT와 중복 SSDT의 전체 목록입니다. Ubuntu Live USB에서 노트북을 직접 부팅해 `tools/dump_linux_acpi.sh`로 전체 AML을 수집해야 합니다. ACPI AML에 팬 장치, EC operation region, 팬 제어 메서드 또는 열영역이 나타나는지 확인한 뒤에만 추가 백엔드 구현을 판단합니다.
+
+실제 팬 제어 기능을 확인하기 전까지 GUI 슬라이더를 활성화하거나 0~100% 목표가 작동한다고 표시하지 않습니다.
+
+## 참고 자료
+
+- [Lenovo ThinkBook 14 G2 ARE 지원 페이지](https://pcsupport.lenovo.com/us/en/products/laptops-and-netbooks/thinkbook-series/thinkbook-14-g2-are/20vf/downloads)
+- [Lenovo Intelligent Cooling 기능 안내](https://download.lenovo.com/pccbbs/mobiles_pdf/tp_how_to_use_lenovo_intelligent_cooling_feature.pdf)
+- [Linux kernel Lenovo DYTC / 플랫폼 프로파일 코드](https://github.com/torvalds/linux/blob/master/drivers/platform/x86/lenovo/ideapad-laptop.c)
+- [공개 EnergyDrv 팬 제어 구현](https://github.com/jiarandiana0307/FanControl.LenovoPlugin)

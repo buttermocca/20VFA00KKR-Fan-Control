@@ -36,7 +36,7 @@ Windows 11용 단일 팬 수동 속도 제어 GUI입니다. 대상 기기는 Len
 4. UAC 권한 요청 승인
 5. 자동으로 하드웨어 지원 여부를 확인한 뒤, 지원되는 경우에만 조절
 
-외부 Python 패키지는 필요하지 않습니다. GUI는 Tkinter, WMI 호출은 Windows PowerShell 5.1의 WMI API를 사용합니다.
+외부 Python 패키지는 필요하지 않습니다. GUI는 Tkinter, WMI 호출은 Windows PowerShell 5.1의 WMI API를 사용합니다. RPM 환산 로직의 단위 테스트는 `py -3 -m unittest discover -s tests`로 실행할 수 있습니다.
 
 ## 진단 보고서
 

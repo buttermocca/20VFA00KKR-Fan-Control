@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import ctypes
+from collections import Counter
 from ctypes import wintypes
 from datetime import datetime
 from pathlib import Path
@@ -38,24 +39,26 @@ def main() -> int:
 
     count = returned // ctypes.sizeof(wintypes.DWORD)
     identifiers = (wintypes.DWORD * count).from_buffer(raw_ids)
+    table_ids = [int(value) for value in identifiers]
+    signature_counts = Counter(fourcc(value) for value in table_ids)
     output_dir = Path(__file__).resolve().parents[1] / "acpi_dump_20vf"
     output_dir.mkdir(parents=True, exist_ok=True)
 
     saved: list[tuple[str, int]] = []
     seen: set[str] = set()
-    for identifier in identifiers:
-        signature = fourcc(int(identifier))
+    for identifier in table_ids:
+        signature = fourcc(identifier)
         if signature in seen:
             continue
         seen.add(signature)
 
-        size = get_table(ACPI_PROVIDER, int(identifier), None, 0)
+        size = get_table(ACPI_PROVIDER, identifier, None, 0)
         if not size:
             continue
         buffer = (ctypes.c_ubyte * size)()
         actual = get_table(
             ACPI_PROVIDER,
-            int(identifier),
+            identifier,
             ctypes.cast(buffer, ctypes.c_void_p),
             size,
         )
@@ -77,9 +80,11 @@ def main() -> int:
         "ThinkBook 14 G2 ARE ACPI table dump",
         f"Created: {datetime.now().astimezone().isoformat(timespec='seconds')}",
         "Method: Windows EnumSystemFirmwareTables / GetSystemFirmwareTable",
-        "Note: Duplicate ACPI signatures such as SSDT may be exposed as one table ID by Windows.",
-        "",
+        "Windows API limitation: GetSystemFirmwareTable returns only the first table for duplicate signatures.",
+        "Enumerated table signature counts:",
     ]
+    manifest.extend(f"{signature}\t{amount} occurrence(s)" for signature, amount in sorted(signature_counts.items()))
+    manifest.append("")
     manifest.extend(f"{name}\t{size} bytes" for name, size in saved)
     (output_dir / "MANIFEST.txt").write_text("\n".join(manifest) + "\n", encoding="utf-8")
 
@@ -90,7 +95,11 @@ def main() -> int:
             if path.is_file():
                 zf.write(path, arcname=path.name)
 
-    print(f"Saved {len(saved)} ACPI table(s):")
+    print(f"Enumerated {len(table_ids)} ACPI table ID(s); unique signatures: {len(signature_counts)}")
+    for signature, amount in sorted(signature_counts.items()):
+        suffix = f" x{amount}" if amount > 1 else ""
+        print(f"  {signature}{suffix}")
+    print(f"Retrieved {len(saved)} table payload(s) (first occurrence per signature only):")
     for name, size in saved:
         print(f"  {name}: {size:,} bytes")
     print(f"ZIP: {archive}")

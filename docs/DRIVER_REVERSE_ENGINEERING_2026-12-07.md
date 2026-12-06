@@ -39,7 +39,9 @@
 
 정적 디스어셈블리에서 이 분기는 4바이트 입력값을 받아 내부 헬퍼를 호출합니다. 헬퍼가 Windows ACPI 평가 요청(`IOCTL_ACPI_EVAL_METHOD`)에 `DYTC` 메서드 이름과 전달받은 정수 인수를 넣는 것이 확인됩니다.
 
-따라서 이 요청은 팬 듀티를 직접 쓰는 PWM 인터페이스가 아니라 Lenovo DYTC(Dynamic Thermal Control) ACPI 경로입니다. Linux 커널의 Lenovo 플랫폼 프로파일 구현도 DYTC 명령을 기능/모드 설정 및 현재 모드 조회 용도로 정의합니다. 실제 20VF에서 어떤 프로파일 값이 유효한지는 별도 펌웨어 검증이 필요합니다.
+따라서 이 요청은 팬 듀티를 직접 쓰는 PWM 인터페이스가 아니라 Lenovo DYTC(Dynamic Thermal Control) ACPI 경로입니다. Linux 커널의 Lenovo 플랫폼 프로파일 구현은 DYTC 명령 0을 기능/리비전 조회, 1을 설정, 2를 현재 function/mode 조회, 0x1FF를 기본값 복원으로 정의합니다. QUERY 응답의 bit 8은 활성화 여부, bits 16–27은 subrevision, bits 28–31은 revision입니다. QUERY 응답의 나머지 하위 비트에 대해서는 이 구현이 별도 의미를 정의하지 않습니다. 실제 20VF에서 어떤 프로파일 값이 유효한지는 별도 펌웨어 검증이 필요합니다.
+
+사용자 실기기 QUERY 결과는 `0x50000101`입니다. 정의된 필드만 해석하면 DYTC 활성화(bit 8=1), revision 5(bits 28–31), subrevision 0(bits 16–27)입니다. revision 5는 Linux 드라이버가 플랫폼 프로파일 초기화를 허용하는 최소 버전 조건(5 이상)을 만족합니다. 하위 바이트 `0x01`은 해당 Linux 정의에서 별도 의미가 부여되지 않으므로 현재 해석하지 않습니다. 이것은 팬 속도나 PWM 값이 아닙니다.
 
 ### 2.4 IOCTL 0x83102138 — ITHC
 
@@ -89,7 +91,7 @@ Lenovo의 Intelligent Cooling 안내도 Quiet/Balanced/Performance 모드를 팬
 
 ## 6. 다음 조사
 
-먼저 Windows에서 관리자 권한으로 `py -3 tools/probe_dytc.py`를 실행해 DYTC QUERY(명령값 0) 응답을 읽을 수 있습니다. 이 스크립트는 `0x8310213C`로 ACPI `DYTC` 메서드에 조회 요청만 보내며 SET/RESET이나 팬 제어 명령은 보내지 않습니다. 응답의 활성화 비트와 프로토콜 버전 필드를 확인하면 이 펌웨어에서 프로파일 인터페이스를 사용할 수 있는지 판단하는 데 도움이 됩니다. 이 기능은 지원되더라도 팬 PWM 퍼센트 제어를 의미하지 않습니다.
+DYTC QUERY가 활성화된 상태이므로 다음에는 Windows에서 `py -3 tools/probe_dytc_mode.py`를 실행해 DYTC GET(명령값 2)으로 현재 function/mode 필드를 읽습니다. 이 검사기는 GET만 전송하고 SET/RESET 명령을 보내지 않습니다. Linux 구현의 필드 매핑에 따르면 function은 STD/CQL/MMC, mode는 Performance/Quiet/Balanced에 대응합니다. 다만 ThinkBook 펌웨어의 출력이 정의와 일치하는지 확인하기 전에는 임의로 해석하지 않습니다. 이 기능은 지원되더라도 팬 PWM 퍼센트 제어를 의미하지 않습니다.
 
 가장 중요한 미확인 자료는 Windows에서 빠진 DSDT와 중복 SSDT의 전체 목록입니다. Ubuntu Live USB에서 노트북을 직접 부팅해 `tools/dump_linux_acpi.sh`로 전체 AML을 수집해야 합니다. ACPI AML에 팬 장치, EC operation region, 팬 제어 메서드 또는 열영역이 나타나는지 확인한 뒤에만 추가 백엔드 구현을 판단합니다.
 

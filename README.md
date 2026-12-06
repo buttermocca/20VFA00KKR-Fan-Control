@@ -27,7 +27,7 @@ Windows 11용 단일 팬 수동 속도 제어 GUI입니다. 대상 기기는 Len
 
 `tools/probe_energydrv.py`에서 사용한 IOCTL `0x831020C4`의 selector 14는 이 `AcpiVpc.sys` 바이너리에서 EC 명령 `0x2B`로 매핑됩니다. Linux 커널의 Lenovo `ideapad-laptop` 구현은 `0x2B`를 `VPCCMD_R_FAN`으로 정의하고 현재 fan_mode 상태를 읽는 데 사용합니다. 따라서 사용자 노트북에서 반환된 원시값 `0`은 RPM이나 퍼센트가 아니라 EC fan-mode/status 코드 0으로 해석하는 것이 타당합니다.
 
-Linux 구현은 별도로 `VPCCMD_W_FAN = 0x22`를 사용해 fan_mode를 쓰며 숫자 상태 0, 1, 2, 4를 허용하고 3을 거부합니다. 다만 각 숫자에 대응하는 팬 동작 이름과 Windows 드라이버를 통한 쓰기 요청 구조는 20VF에서 아직 검증하지 않았습니다. 이 경로는 불연속 fan_mode 전환이지 0~100% PWM 제어가 아닙니다. 이 프로젝트에서는 아직 팬 관련 쓰기 요청을 전송하지 않았습니다.
+Linux 구현은 별도로 `VPCCMD_W_FAN = 0x22`를 사용해 fan_mode를 쓰며 숫자 상태 0, 1, 2, 4를 허용하고 3을 거부합니다. 업로드된 `AcpiVpc.sys`의 `0x831020C0` 분기는 selector 6을 EC 명령 `0x22`로 매핑합니다. 공개 [FanControl Lenovo 플러그인](https://github.com/jiarandiana0307/FanControl.LenovoPlugin/blob/master/LenovoFanControlSensor.cs)은 이 IOCTL에 `[6, 1, mode]`를 보내며 mode 0=NORMAL, 1=FAST로 사용합니다. FAST를 약 8.98초 유지한 뒤 NORMAL로 되돌리는 반복 동작이므로 0~100% PWM 제어가 아닙니다. 또한 플러그인은 먼저 NORMAL을 기록한 뒤 읽기 값을 정상 기준으로 저장하므로, 현재 읽은 원시값 0만으로 정상 모드라고 단정할 수 없습니다. 상태 2와 4의 실제 동작도 이 모델에서 검증되지 않았습니다. 이 프로젝트에서는 아직 팬 관련 쓰기 요청을 전송하지 않았습니다.
 
 공개된 Lenovo-Fan-Control의 다른 쓰기 IOCTL `0x831020C0`는 Dust Removal 동작을 반복 제어해 팬을 고속으로 유지하는 구현에 사용됩니다. 이것은 사용자가 요청한 연속적인 0~100% PWM 제어가 아니며, 20VF에서 안전하게 검증된 제어 계약도 아닙니다. 이 프로젝트에서는 해당 쓰기 루프를 실행하지 않습니다.
 

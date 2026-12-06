@@ -39,7 +39,7 @@ Windows 11용 단일 팬 수동 속도 제어 GUI입니다. 대상 기기는 Len
 
 ## 추가 분석: 2026-12-07 Lenovo 드라이버 덤프
 
-업로드된 `AcpiVpc.sys`, `LNBITSSvc.exe`, `spio.sys`를 정적으로 분석했습니다. ACPIVPC에는 DYTC ACPI 요청(`0x8310213C)), ITHC 요청(`0x83102138)), 별도 SMTF 메서드 요청(`0x83102140))이 확인됩니다. Lenovo ITS 서비스는 DYTC와 SMTF 요청 경로를 포함하며, ITHC 관련 로그 문자열도 있으나 서비스가 ITHC IOCTL을 직접 호출하는 연결은 아직 확인되지 않았습니다. DYTC는 Quiet/Balanced/Performance와 같은 열관리 프로파일 계열로, 직접적인 0~100% PWM 제어로 확인된 것이 아닙니다. 공개된 `0x831020C0` 팬 제어 예제도 Dust Removal 반복 사이클에 해당하므로 이 프로젝트는 시험 쓰기를 하지 않습니다. `spio.sys`는 포트/메모리 읽기·쓰기 IOCTL을 포함하지만 팬 레지스터 주소는 확인되지 않았습니다.
+업로드된 `AcpiVpc.sys`, `LNBITSSvc.exe`, `spio.sys`를 정적으로 분석했습니다. ACPIVPC에는 DYTC ACPI 요청(`0x8310213C`), ITHC 요청(`0x83102138`), 별도 SMTF 메서드 요청(`0x83102140`)이 확인됩니다. Lenovo ITS 서비스는 DYTC와 SMTF 요청 경로를 포함하며, ITHC 관련 로그 문자열도 있으나 서비스가 ITHC IOCTL을 직접 호출하는 연결은 아직 확인되지 않았습니다. DYTC는 Quiet/Balanced/Performance와 같은 열관리 프로파일 계열로, 직접적인 0~100% PWM 제어로 확인된 것이 아닙니다. 공개된 `0x831020C0` 팬 제어 예제도 Dust Removal 반복 사이클에 해당하므로 이 프로젝트는 시험 쓰기를 하지 않습니다. `spio.sys`는 포트/메모리 읽기·쓰기 IOCTL을 포함하지만 팬 레지스터 주소는 확인되지 않았습니다.
 
 상세한 IOCTL 분기, 바이너리 SHA-256, 정적 분석 근거 및 다음 단계를 [드라이버 분석 보고서](docs/DRIVER_REVERSE_ENGINEERING_2026-12-07.md)에 정리했습니다.
 

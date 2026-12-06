@@ -8,7 +8,7 @@ Windows 11용 Lenovo DYTC 열관리 프로파일 GUI입니다. 대상 기기는 
 
 `LENOVO_UTILITY_DATA` GUID(`CE6C0974-0407-4F50-88BA-4FC3B6559AD8`)는 Linux 커널에서 Lenovo Super Hotkey Utility WMI로 식별됩니다. 공개된 구현은 마이크/오디오 음소거 LED 제어에 사용합니다. 이 GUID의 `SetFeature` / `SetFeatureEx`에 임의 값을 전달해 팬 제어를 시도하지 마십시오. 이 저장소는 확인되지 않은 EC 주소나 WMI 명령을 임의로 호출하지 않습니다.
 
-현재 출력에서 특히 조사할 후보는 Lenovo Notebook ITS 서비스(`LITSSVC`)와 Lenovo ACPI-Compliant Virtual Power Controller(`ACPIVPC`)입니다. 후자는 공개된 Lenovo 팬 제어 구현에서 `\\.\EnergyDrv` 장치를 제공합니다. 해당 프로젝트가 사용하는 읽기 IOCTL로 장치 응답을 확인하는 `tools/probe_energydrv.py`를 추가했습니다. 이 진단 코드는 `GENERIC_READ`로 장치를 열고 상태 조회 요청(`0x831020C4`)만 전송합니다. 속도 변경 IOCTL(`0x831020C0`)은 호출하지 않습니다.
+진단에서 Lenovo Notebook ITS 서비스(`LITSSVC`)와 Lenovo ACPI-Compliant Virtual Power Controller(`ACPIVPC`)가 확인됐습니다. 후자는 `\\.\EnergyDrv` 장치를 제공합니다. `tools/probe_energydrv.py`는 `GENERIC_READ`로 열어 상태 조회(`0x831020C4`)만 전송하는 읽기 전용 검사기입니다. 별도의 DYTC/EC 검사기에서 쓰기 요청을 시험하며, 각 도구의 범위와 실기기 결과는 아래에 구분해 기록합니다.
 
 공개 구현은 이 경로를 최저/정상/최고의 세 가지 모드에 사용하며 정확한 PWM 퍼센트 제어를 제공하지 않습니다. 일부 ThinkBook 모델은 호환되지 않는다고 보고되어 있어, 20VF에서 동작하는지는 먼저 읽기 전용으로 확인해야 합니다. Lenovo ASD HWM의 `spio.sys`도 조사 후보로 남겨 두되, 파일명만으로 팬 제어 기능을 추정하거나 드라이버를 수동 시작하지 마십시오. 진단 스크립트는 LITSSVC 서비스와 ITS/VPC 드라이버의 경로·버전·서명 정보를 읽기 전용으로 수집합니다. SuperIO는 커널 드라이버이므로 별도 수집기에서 `spio.sys` 파일을 직접 복사하고 메타데이터를 확인합니다. 서비스를 시작하거나 설정을 바꾸지 않습니다.
 
@@ -35,7 +35,7 @@ DYTC read-only 검사도 실기기에서 성공했습니다.
 
 2026-12-07 실기기에서 NORMAL 후보값 0을 한 번 전송했고, 드라이버는 성공을 반환했으며 사후 R_FAN도 0으로 유지됐습니다. 이어서 FAST 후보값 1을 50ms 간격으로 13회 전송한 제한 시험에서는 R_FAN 변화가 관찰되지 않았고, NORMAL 복귀와 R_FAN=0 확인은 성공했습니다. 팬의 물리적 소음/풍량 변화 여부는 아직 관찰 기록이 없습니다.
 
-공개된 Lenovo-Fan-Control의 다른 쓰기 IOCTL `0x831020C0`는 Dust Removal 동작을 반복 제어해 팬을 고속으로 유지하는 구현에 사용됩니다. 이것은 사용자가 요청한 연속적인 0~100% PWM 제어가 아니며, 20VF에서 안전하게 검증된 제어 계약도 아닙니다. 이 프로젝트에서는 해당 쓰기 루프를 실행하지 않습니다.
+공개 Lenovo 플러그인은 쓰기 IOCTL `0x831020C0`의 `W_FAN` 경로를 이용해 NORMAL/FAST 모드를 반복 전환함으로써 고속 팬 동작을 유지합니다. 해당 반복 루프는 이 프로젝트에서 실행하지 않았습니다. 이 저장소에서는 정상 복귀가 가능한 단발성 NORMAL 및 제한된 FAST 후보 시험만 별도 도구로 수행했으며, FAST 시험에서는 R_FAN 상태값 변화가 관찰되지 않았습니다. 이 경로는 연속적인 0~100% PWM 제어가 아닙니다.
 
 별도의 LOQ 대상 공개 프로젝트에서 EnergyDrv 전원 모드 프리셋 요청을 사용하는 사례도 있지만, 그 구현의 검증 대상은 LOQ이며 ThinkBook 20VF 지원 증거는 없습니다. 따라서 이 모델에서 임의로 프리셋 쓰기를 시도하지 않습니다.
 

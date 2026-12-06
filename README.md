@@ -181,7 +181,19 @@ Lenovo ACPI Virtual Power Controller의 EnergyDrv 읽기 전용 확인:
 
 기본 관찰 시간은 10초이며 `--seconds 1`부터 `--seconds 20`까지 지정할 수 있습니다. 사전 GET 결과가 MMC/Quiet(11/3)가 아니면 아무것도 변경하지 않습니다. Performance 명령 후 GET으로 MMC/Performance(11/2)를 확인하고, 시험 종료·Ctrl+C·일반 예외 경로에서 MMC/Quiet으로 복구한 뒤 GET으로 재확인합니다.
 
-이 시험은 DYTC 열관리 프로파일을 일시 전환할 뿐 팬 PWM/RPM을 직접 지정하지 않습니다. Performance 상태에서 팬 소음이나 풍량이 늘어나는지는 별도로 관찰해야 합니다. 전원 차단이나 강제 프로세스 종료 때 자동 복구는 보장되지 않습니다. Lenovo Vantage에서 모드를 동시에 바꾸지 마십시오. 이 스크립트는 아직 20VF 실기기에서 실행되지 않았습니다.
+이 시험은 DYTC 열관리 프로파일을 일시 전환할 뿐 팬 PWM/RPM을 직접 지정하지 않습니다. Performance 상태에서 팬 소음이나 풍량이 늘어나는지는 별도로 관찰해야 합니다. 전원 차단이나 강제 프로세스 종료 때 자동 복구는 보장되지 않습니다. Lenovo Vantage에서 모드를 동시에 바꾸지 마십시오. 2026-12-07 실기기에서 Quiet→Performance→Quiet 전환과 Quiet 복귀 검증 PASS를 확인했습니다.
+
+## DYTC Balanced 기본 프로파일 확인
+
+Linux Lenovo 드라이버는 Balanced를 DYTC RESET 명령(`0x1FF`)으로 복원합니다. Balanced 명령이 이 20VF 펌웨어에서 어떤 상태값을 반환하는지 확인하기 위해 `tools/test_dytc_balanced.py`를 추가했습니다.
+
+관리자 PowerShell에서 실행:
+
+    py -3 .\\tools\\test_dytc_balanced.py --test-balanced --confirm
+
+현재 상태가 정확히 MMC/Quiet(11/3)일 때만 RESET을 요청합니다. GET 결과가 MMC/Balanced(11/15)로 확인되는지 검사하고, 시험 종료·Ctrl+C·일반 예외 경로에서 이미 검증된 MMC/Quiet 설정(`0x0013B001`)으로 복구한 뒤 GET을 다시 확인합니다. 기본 관찰 시간은 10초이며 1~20초 사이로 조절할 수 있습니다.
+
+이 시험도 열관리 프로파일만 변경하며 팬 PWM/RPM을 직접 설정하지 않습니다. 현재 Quiet과 Performance 전환은 실기기에서 확인됐으며, Balanced RESET은 아직 실행 전입니다.
 
 Lenovo DYTC 기능/버전 조회 (읽기 전용):
 

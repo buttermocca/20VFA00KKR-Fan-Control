@@ -110,6 +110,26 @@ NORMAL 후보 쓰기 시험에서 읽기값이 0으로 유지된 다음 단계�
 
 이 프로젝트는 임의 EC 주소, 미확인 WMI 명령, 팬 PWM을 직접 조절한다고 입증되지 않은 IOCTL을 사용하지 않습니다. 프로파일 변경은 Lenovo 펌웨어의 열관리 정책에 따라 팬과 CPU 전력/성능 동작을 함께 바꿀 수 있습니다. 앱은 팬 RPM을 측정하지 않습니다. 전원 차단이나 강제 종료 시점에 프로파일 복구를 보장하지 않으므로, 현재 선택한 프로파일은 앱을 닫아도 유지됩니다. 필요하면 GUI 또는 Lenovo Vantage에서 Quiet으로 되돌리십시오.
 
+## 실행
+
+1. Windows 11 x64에 Python 3.10 이상 설치
+2. 최신 저장소 ZIP을 내려받아 압축 해제
+3. `run_as_admin.bat` 실행
+4. UAC 관리자 권한 요청 승인
+5. GUI에서 현재 DYTC 프로파일을 확인하고 검증된 Quiet 또는 Performance를 선택
+
+직접 실행하려면 프로젝트 폴더에서 다음 명령을 사용합니다.
+
+    py -3 .\\fan_control.py
+
+관리자 권한이 없으면 현재 상태만 읽을 수 있고 프로파일 변경 버튼은 비활성화됩니다. 이 앱은 팬 RPM/PWM 슬라이더를 제공하지 않습니다. 프로파일 변경은 현재 선택 상태로 유지되며 GUI를 닫을 때 자동으로 Quiet으로 돌아가지는 않습니다.
+
+DYTC 필드 및 설정 상수의 단위 테스트:
+
+    py -3 -m unittest discover -s tests -v
+
+외부 Python 패키지는 필요하지 않습니다. GUI는 Tkinter와 Windows `EnergyDrv` DeviceIoControl을 사용합니다.
+
 ## 추가 진단
 
 관리자 PowerShell에서 Lenovo WMI 클래스, 메서드 서명, 관련 PnP 장치·드라이버·서비스 및 ACPI 열영역을 읽기 전용으로 수집하십시오.

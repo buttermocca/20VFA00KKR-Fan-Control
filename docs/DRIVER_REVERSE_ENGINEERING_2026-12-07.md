@@ -43,17 +43,15 @@
 
 사용자 실기기 QUERY 결과는 `0x50000101`입니다. 정의된 필드만 해석하면 DYTC 활성화(bit 8=1), revision 5(bits 28–31), subrevision 0(bits 16–27)입니다. revision 5는 Linux 드라이버가 플랫폼 프로파일 초기화를 허용하는 최소 버전 조건(5 이상)을 만족합니다. 하위 바이트 `0x01`은 해당 Linux 정의에서 별도 의미가 부여되지 않으므로 현재 해석하지 않습니다. 이것은 팬 속도나 PWM 값이 아닙니다.
 
-### 2.4 IOCTL 0x83102138 — ITHC
+### 2.4 IOCTL 0x83102138 — GSBI
 
-이 분기는 4바이트 입력과 최소 0x53바이트 출력 버퍼를 요구합니다. 내부 ACPI 평가 요청에 `ITHC` 메서드 이름과 입력 정수를 전달합니다. 즉 ACPIVPC 드라이버에는 별도의 ITHC ACPI 요청 경로가 포함되어 있습니다.
+이 분기는 4바이트 입력과 최소 0x53바이트 출력 버퍼를 요구합니다. 드라이버의 ACPI 평가 인자 생성 코드에서 메서드 이름 `GSBI`가 확인됩니다. 현재 분석 자료만으로 이 메서드의 전체 반환 구조와 팬 제어 관련성을 해석하지 않습니다.
 
-`LNBITSSvc.exe`에는 `ITHC DeviceIoControl input/output`, `ITHC Method error`, `CB ITHC GetTemp error` 로그 문자열이 나타납니다. 다만 서비스 바이너리에서 확인된 IOCTL 상수는 `0x8310213C`와 `0x83102140`이며, `0x83102138`을 직접 호출하는 코드 연결은 확인하지 못했습니다. 따라서 ITHC가 이 서비스의 온도 취득에 실제로 사용되는지는 아직 확정하지 않습니다. ITHC 요청 자체도 팬 속도 쓰기 기능으로 해석할 근거는 없습니다.
+### 2.5 IOCTL 0x83102140 — ITHC
 
-### 2.5 IOCTL 0x83102140 — SMTF (목적 미확인)
+이 분기는 4바이트 입력과 4바이트 출력 버퍼를 요구하며, ACPI 평가 메서드 이름 `ITHC`를 전달합니다. `LNBITSSvc.exe`에는 `ITHC DeviceIoControl input/output`, `ITHC Method error`, `CB ITHC GetTemp error` 문자열이 있어 Lenovo ITS 서비스의 온도 취득 경로와 관련될 가능성이 큽니다. 다만 현재 자료만으로 반환값의 단위·센서 매핑이나 팬 제어와의 연결은 확정하지 않습니다.
 
-이것은 ITHC와 별개의 IOCTL 분기입니다. 4바이트 입력과 4바이트 출력 버퍼를 요구하며, ACPI 평가 요청에 전달하는 메서드 식별자는 리틀엔디언 바이트 기준 `SMTF`로 확인됩니다. 이 메서드의 기능적 의미와 입력값 정의는 현재 자료만으로 확인되지 않았습니다.
-
-`LNBITSSvc.exe`는 `0x83102140`을 호출하는 코드 경로를 포함하지만, 이 사실만으로 해당 요청이 팬 제어 또는 온도 취득용이라고 단정하지 않습니다. 추가 AML 및 펌웨어 분석 전까지 미분류 ACPI 요청으로 취급합니다.
+이 두 IOCTL은 이름과 구조를 확인한 것일 뿐, 팬 목표 RPM/PWM을 쓰는 경로로 검증된 것은 아닙니다.
 
 ## 3. LITSSVC의 역할에 대한 정황
 
@@ -65,7 +63,7 @@
 - `AcpiVpc`
 - `ITHC GetTemp`
 
-바이너리는 0x8310213C(DYTC) 및 0x83102140(SMTF ACPI 메서드) 호출 경로를 포함합니다. 또한 ITHC 관련 로그 문자열이 있지만, 서비스 바이너리에서 드라이버의 0x83102138 ITHC 분기를 직접 호출하는 연결은 아직 확인되지 않았습니다. ITS 서비스가 DYTC를 통한 열관리 모드 선택을 다룬다는 점은 코드로 확인되지만, 팬 PWM 레지스터를 직접 설정한다는 증거는 아닙니다.
+바이너리에는 0x8310213C(DYTC) 및 0x83102140(ITHC ACPI 메서드) 호출 경로와 ITHC 온도 취득 관련 문자열이 확인됩니다. 별도로 0x83102138은 GSBI ACPI 요청입니다. ITS 서비스가 DYTC로 열관리 모드를 선택하고 ITHC 경로를 사용한다는 정황은 있지만, 이 코드들에서 팬 PWM/목표 RPM을 직접 설정한다는 증거는 확인되지 않았습니다.
 
 Lenovo의 Intelligent Cooling 안내도 Quiet/Balanced/Performance 모드를 팬 동작과 성능을 함께 조정하는 열관리 프리셋으로 설명합니다. 프리셋 선택과 0~100% 수동 팬 제어는 구분해야 합니다.
 
@@ -92,11 +90,9 @@ Linux 커널의 `ideapad-laptop` 구현에서 다음 EC 명령이 확인됩니�
 
 업로드된 이 노트북의 `AcpiVpc.sys` IOCTL 분기를 정적으로 확인하면 `0x831020C4` 요청의 selector 14가 EC 명령 `0x2B`로 변환됩니다. `tools/probe_energydrv.py`가 사용하던 selector가 바로 14입니다. 따라서 앞서 이 실기기에서 읽힌 원시값 `0`은 RPM이나 PWM 비율이 아니라, Linux의 `VPCCMD_R_FAN`와 대응하는 **EC fan-mode/status 값 0**으로 해석하는 것이 타당합니다. 다만 공개 플러그인은 먼저 NORMAL 쓰기 명령을 전송한 뒤 반환값을 정상 기준값으로 저장합니다. 따라서 이 모델에서 쓰기 전 읽은 0을 무조건 NORMAL이라고 단정하지는 않습니다.
 
-같은 `AcpiVpc.sys`의 `0x831020C0` 분기는 12바이트 입력을 받고 selector 6을 EC 명령 `0x22`로 매핑합니다. 공개 [FanControl Lenovo 플러그인](https://github.com/jiarandiana0307/FanControl.LenovoPlugin/blob/master/LenovoFanControlSensor.cs)은 이 IOCTL에 `[6, 1, mode]` 형태를 보내며 `mode=0`을 NORMAL, `mode=1`을 FAST로 정의합니다. 이 플러그인은 FAST를 약 8.98초 유지하고 NORMAL로 되돌리는 반복 루프를 사용합니다. 따라서 이 방식은 지속적인 임의 PWM 조정이 아니라 Lenovo EC의 불연속 fan-mode/boost 기능입니다.
+같은 `AcpiVpc.sys`의 `0x831020C0` 분기는 12바이트 입력을 받고 selector 6을 EC 명령 `0x22`로 매핑합니다. 공개 [FanControl Lenovo 플러그인](https://github.com/jiarandiana0307/FanControl.LenovoPlugin/blob/master/LenovoFanControlSensor.cs)은 이 IOCTL에 `[6, 1, mode]` 형태를 보냅니다. 다만 이 플러그인의 `NORMAL/FAST` 명칭은 자체 기준값 분류이며 Linux 커널 ABI의 공식 모드 명칭과 다릅니다. 공식 ABI는 mode 0=Super Silent, 1=Standard, 2=Dust Cleaning, 4=Efficient Thermal Dissipation으로 정의합니다. 따라서 플러그인의 enum 이름을 이 20VF EC 상태의 실측 동작으로 간주하면 안 됩니다.
 
-Linux 커널의 구현도 `VPCCMD_W_FAN=0x22`를 fan_mode 쓰기 명령으로 정의하고, 숫자 상태 0, 1, 2, 4를 허용하며 3은 거부합니다. Linux 코드와 공개 플러그인 모두 각 숫자 상태가 모든 모델에서 어떤 실제 팬 회전 동작에 해당하는지는 공통 이름으로 정의하지 않습니다. 따라서 상태 2와 4의 의미를 임의로 추정하지 않습니다.
-
-이는 ThinkBook 20VF에 불연속 fan_mode 인터페이스가 있을 가능성을 크게 높입니다. 그러나 Windows 쓰기 요청의 모델별 동작과 복구 절차는 아직 이 노트북에서 검증되지 않았습니다. 팬 관련 쓰기 IOCTL을 실기기에서 시험하기 전까지 읽기 전용 상태로 유지합니다. 특히 이 인터페이스는 0~100% 연속 PWM 제어가 아닙니다.
+이는 ThinkBook 20VF의 EnergyDrv에 불연속 EC fan_mode 쓰기 경로가 존재한다는 정적 증거입니다. 그러나 실기기 시험은 R_FAN 값 0이 이미 읽힌 상태에서 mode 0을 재전송했고, mode 1을 13회 전송해도 R_FAN이 바뀌지 않았습니다. 팬 RPM도 계측하지 않았으므로 이 모델에서 어느 모드가 어떤 팬 동작을 내는지 검증되지 않았습니다. 이 경로는 0~100% 연속 PWM/목표 RPM 설정이 아닙니다.
 
 참고: [Linux ideapad-laptop fan_mode 구현](https://linux.googlesource.com/linux/kernel/git/torvalds/linux/%2B/482deed9dfa065cf3f68372dadac857541c7d504/drivers/platform/x86/ideapad-laptop.c) — `VPCCMD_R_FAN/W_FAN`, `fan_mode_show/store`, `ideapad_check_features` 참조.
 
@@ -112,63 +108,36 @@ Linux 커널의 공식 ABI 문서는 `fan_mode` 값을 다음과 같이 명시�
 
 ## 6. 과거 mode 0 쓰기 시험의 실기기 결과 (2026-12-07)
 
-사용자가 과거 시험기에서 mode 0 쓰기를 실행했습니다.
+사용자가 당시의 제한 시험에서 mode 0 쓰기를 실행했습니다.
 
 - 사전 `R_FAN` 값: 0
 - 전송: IOCTL `0x831020C0`, payload `[6, 1, 0]` (Linux ABI상 Super Silent)
 - DeviceIoControl 결과: 성공
 - 사후 `R_FAN` 값: 0
-- 도구 출력: `PASS`
+- 과거 시험기의 출력: `PASS` (드라이버 요청/읽기값 일치만 판정)
 
 이 결과는 드라이버가 mode 0 쓰기 요청을 오류 없이 처리했고 EC 읽기값이 0으로 유지됐음을 보여 줍니다. 쓰기 전부터 값이 0이었으므로 모드 전환은 확인되지 않았으며, mode 0은 공식 ABI상 Super Silent입니다. 실제 팬 RPM 또는 물리적 회전 변화도 측정하지 않았습니다.
 
-## 7. 과거 mode 1 반복 쓰기 시험기
+## 7. 과거 mode 1 제한 쓰기 시험 결과
 
-`tools/test_fast_pulse.py`는 공개 플러그인의 FAST 후보값 1을 사용하되, 실행 시간과 쓰기 반복 횟수를 제한하고 항상 NORMAL 후보값 0으로 복귀를 시도하도록 구성했습니다.
+과거 시험에서는 mode 1을 1초 이내에 13회 전송했습니다. 사전 R_FAN은 0이었고, 시험 중에도 값은 0으로 유지됐습니다. 마지막에 mode 0을 다시 전송하고 R_FAN=0을 확인했지만, 이 복귀는 읽기값 일치 확인일 뿐 팬 RPM 또는 물리적인 회전 상태를 입증하지 않습니다.
 
-- 실행 명령은 `--pulse-fast --confirm` 두 인수를 모두 요구합니다.
-- 관리자 권한을 확인합니다.
-- 쓰기 전 R_FAN 값이 0이 아니면 쓰지 않고 종료합니다.
-- FAST 요청은 최대 1초 동안 50ms 간격으로 반복하며, R_FAN이 기준값에서 바뀌면 추가 FAST 요청을 멈춥니다.
-- 상태 변화가 확인되면 최대 0.8초 추가 유지 후 복귀합니다.
-- FAST 쓰기를 한 번이라도 시도한 뒤에는 정상 흐름, 예외, Ctrl+C 경로에서 `[6, 1, 0]` NORMAL 복귀를 시도하고 R_FAN을 재조회합니다.
-- 복귀 확인 실패 시 테스트를 반복하지 말고 Lenovo Vantage/Windows 냉각 제어를 사용하도록 안내합니다.
+mode 1은 공식 ABI상 Standard이며 공개 플러그인의 FAST enum과 같은 의미라고 볼 근거가 없습니다. 이 시험의 물리적 팬 반응은 기록되지 않았습니다. 과거 쓰기 시험기는 명칭 오류와 검증 한계 때문에 저장소에서 제거했으며, 동일한 쓰기 시험을 반복하지 않습니다.
 
-사용자가 2026-12-07 실기기에서 과거 mode 1 반복 쓰기를 실행한 결과:
-- 사전 R_FAN: 0
-- mode 1 요청: 13회 전송
-- 1초의 제한된 시험 중 R_FAN 상태 변화: 없음 (계속 0)
-- NORMAL 복귀 요청: 성공
-- 복귀 후 R_FAN: 0
-- 도구 출력: `NORMAL restore verification: PASS`
+## 8. W_FAN IOCTL 구조에 대한 정적 분석
 
-이 시험은 mode 1 IOCTL 요청이 드라이버 오류 없이 처리됐지만, R_FAN 읽기값의 변화를 일으키지 않았음을 보여 줍니다. mode 1은 Linux ABI상 Standard이며 FAST라고 단정할 근거가 없습니다. EC가 실제 팬 회전 변화를 해당 상태값에 반영하지 않을 수 있으므로 물리적인 팬 반응이 없었다고 단정할 수 없습니다. 반대로 이 출력만으로 FAST 팬 전환이 성공했다고도 말할 수 없습니다. 같은 13회 반복 시험을 그대로 재실행하지 말고, 먼저 팬의 소음/풍량 반응 여부와 ACPI 테이블을 추가 확인합니다.
+실제 `AcpiVpc.sys` x64 디스어셈블리에서 `0x831020C0` 분기는 입력 버퍼 길이 12바이트를 확인하고 첫 DWORD의 selector 6을 내부 EC 명령 `0x22`로 매핑합니다. 입력 버퍼 offset +8의 첫 바이트가 EC 데이터 값으로 전달됩니다. 공개 플러그인의 3-DWORD `[6, 1, mode]` 구조와 일치합니다.
 
-자동 복귀는 정상적인 Python 예외와 Ctrl+C 상황에서만 시도할 수 있으며 전원 차단이나 강제 프로세스 종료 시 보장되지 않습니다. 물리적인 RPM/PWM 제어를 제공하는 도구가 아니라 불연속 EC 팬 모드 후보를 짧게 확인하는 시험기입니다.
-
-## 8. Windows W_FAN 쓰기 IOCTL의 입력 구조
-
-실제 `AcpiVpc.sys` x64 디스어셈블리에서 `0x831020C0` 분기는 입력 버퍼 길이가 최소 12바이트인지 확인한 후 첫 DWORD의 selector를 비교합니다. selector 6은 내부 EC 명령 `0x22`로 매핑됩니다. 이후 입력 버퍼 offset +8의 첫 바이트를 EC 데이터로 전달합니다. 공개 Lenovo 플러그인이 사용하는 3-DWORD 구조 `[6, 1, mode]`와 일치합니다.
-
-따라서 첫 시험은 공개 플러그인에서 NORMAL로 사용하는 mode 값 0을 단 한 번 보내고, 직후 `R_FAN` 상태를 재조회하는 방식으로 구성했습니다. `tools/test_fan_mode.py`는 다음 조건을 강제합니다.
-
-- 기본 실행은 읽기 전용입니다.
-- 쓰기는 `--set-normal --confirm`을 모두 지정해야 합니다.
-- 쓰기 전 사전 상태가 이전 실기기 결과와 같은 0일 때만 실행합니다. 다른 값이면 쓰지 않고 중단합니다.
-- 쓰기 버퍼는 정확히 12바이트 `[6, 1, 0]`입니다.
-- 쓰기 후 `R_FAN`을 읽습니다. 값이 다르거나 읽기에 실패하면 사전값 0을 다시 요청하고 읽기 복구를 시도합니다.
-- 이 첫 단계에는 FAST 값 1이나 상태 2/4를 보내는 코드가 없습니다.
-
-이 도구는 2026-12-07 ThinkBook 실기기에서 실행됐습니다. 사용자가 보고한 결과는 사전값 0, IOCTL 성공, 사후값 0으로 `PASS`였습니다. 이는 명령 처리와 상태값 유지에 대한 증거일 뿐, 물리적인 팬 회전 변화나 PWM 제어를 입증하지 않습니다. 복구는 최선의 시도이며 시스템 강제 종료/전원 차단 상황까지 보장하지 않습니다.
+이것은 드라이버에 불연속 `fan_mode` 쓰기 기능이 있다는 뜻이지, 20VF 펌웨어가 모든 상태값을 실제로 구현했다거나 RPM/PWM 목표치를 지원한다는 뜻은 아닙니다. 과거 실기기 mode 0/1 시험은 모드 전환과 물리적인 팬 반응을 확인하지 못했으므로, 이 저장소는 추가 W_FAN 쓰기 절차를 제공하지 않습니다.
 
 ## 9. 현재 결론
 
 1. 이 노트북에서 ACPIVPC/EnergyDrv는 실제로 설치되어 동작하며, R_FAN 상태 조회 요청에 응답합니다.
 2. DYTC QUERY와 GET이 성공했고, MMC/Quiet(11/3), MMC/Performance(11/2), STD/Balanced(0/15) 세 프로파일의 실기기 상태값을 확인했습니다.
 3. Quiet→Performance→Quiet 전환이 성공했고, Quiet에서 DYTC RESET을 호출한 뒤 STD/Balanced(0/15)가 반환됐으며, Quiet 복귀도 확인됐습니다.
-4. NORMAL 후보 W_FAN 요청 `[6, 1, 0]`은 실기기에서 성공 응답을 반환했고 R_FAN 값은 0으로 유지됐습니다. 실제 회전 변화가 있었는지는 입증되지 않았습니다.
+4. 과거 W_FAN mode 0 요청은 사전 R_FAN=0인 상태에서 전송됐고, 사후에도 0이었습니다. 따라서 모드 전환이나 실제 팬 회전 변화는 입증되지 않았습니다.
 5. 과거 mode 1 반복 쓰기 시험 13회 후에도 R_FAN은 0으로 유지됐고, mode 0 복귀 후에도 0으로 확인됐습니다. 팬의 물리적 반응 여부는 별도로 관찰되지 않았습니다.
-6. Lenovo ITS 서비스에는 DYTC 모드 설정 및 SMTF ACPI 요청 코드가 들어 있습니다. ACPIVPC에는 별도로 ITHC 요청 분기가 있지만, 서비스의 호출 여부는 아직 확인되지 않았습니다.
+6. Lenovo ITS 서비스에는 DYTC 및 ITHC 호출 경로와 ITHC 온도 취득 관련 문자열이 확인됩니다. ACPIVPC에는 GSBI와 ITHC 요청 분기가 별도로 존재하지만, 이것들이 팬 RPM/PWM을 설정한다는 증거는 없습니다.
 7. DYTC는 Quiet/Balanced/Performance 열관리 프로파일을 설정하지만 직접적인 0~100% PWM 명령으로 확인된 것이 아닙니다. EC fan_mode 역시 불연속 모드 인터페이스입니다.
 8. SuperIO는 저수준 I/O 쓰기 기능을 포함하지만, 현재 팬 제어에 사용할 수 있다는 근거가 없습니다.
 
@@ -234,11 +203,11 @@ upstream 소스는 ThinkBook 2024년 이후 일부 모델에서 EC를 지나치�
 
 ## 14. 다음 조사
 
-다음 단계는 (1) Quiet/Performance/Balanced 각 프로파일의 실제 팬 소음/풍량 및 온도 반응을 관찰하고, (2) Ubuntu Live USB에서 DSDT 및 모든 SSDT를 확보해 이 모델의 실제 fan-mode ACPI/EC 메서드를 확인하는 것입니다. 같은 FAST 반복 시험을 다시 수행하거나 상태 2/4를 임의로 쓰지 않습니다. 최신 Linux Lenovo 드라이버는 R_FAN(0x2B) 읽기가 성공하면 fan_mode 기능을 노출하지만, 이 기능이 노출된다는 사실은 W_FAN 쓰기가 펌웨어에서 실질적인 동작을 한다는 보증이 아닙니다.
+다음 단계는 Windows API에서 빠진 DSDT 및 중복 SSDT 전체를 Ubuntu Live USB에서 확보한 뒤, 이 모델에 직접 팬 목표값 또는 PWM을 설정하는 ACPI 메서드가 있는지 정적으로 분석하는 것입니다. 추가 W_FAN 쓰기나 상태 2/4 임의 입력은 수행하지 않습니다.
 
 가장 중요한 미확인 자료는 Windows에서 빠진 DSDT와 중복 SSDT의 전체 목록입니다. Ubuntu Live USB에서 노트북을 직접 부팅해 `tools/dump_linux_acpi.sh`로 전체 AML을 수집해야 합니다. ACPI AML에 팬 장치, EC operation region, 팬 제어 메서드 또는 열영역이 나타나는지 확인한 뒤에만 추가 백엔드 구현을 판단합니다.
 
-실제 팬 제어 기능을 확인하기 전까지 GUI에 PWM 슬라이더나 0~100% 목표를 표시하지 않습니다. 현재 GUI는 검증된 Quiet/Balanced/Performance 열관리 프로파일만 제공합니다.
+현재 `fan_control.py`는 Quiet/Balanced/Performance DYTC 프로파일 전환기일 뿐, 사용자가 처음 요청한 수동 팬 속도 조절 프로그램이 아닙니다. GUI가 PWM/RPM 슬라이더를 제공한다고 표시하거나 Lenovo Vantage의 대체품이라고 설명하지 않습니다. 직접 팬 목표값 인터페이스가 AML에서 확인되고 실기기에서 안전하게 검증되기 전에는 0~100% 수동 제어를 구현했다고 주장하지 않습니다.
 
 ## 참고 자료
 

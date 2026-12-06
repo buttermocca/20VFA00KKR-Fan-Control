@@ -39,9 +39,9 @@ DYTC read-only 검사도 실기기에서 성공했습니다.
 
 `tools/probe_energydrv.py`에서 사용한 IOCTL `0x831020C4`의 selector 14는 이 `AcpiVpc.sys` 바이너리에서 EC 명령 `0x2B`로 매핑됩니다. Linux 커널의 Lenovo `ideapad-laptop` 구현은 `0x2B`를 `VPCCMD_R_FAN`으로 정의하고 현재 fan_mode 상태를 읽는 데 사용합니다. 따라서 사용자 노트북에서 반환된 원시값 `0`은 RPM이나 퍼센트가 아니라 EC fan-mode/status 코드 0으로 해석하는 것이 타당합니다.
 
-2026-12-07 실기기에서 NORMAL 후보값 0을 한 번 전송했고, 드라이버는 성공을 반환했으며 사후 R_FAN도 0으로 유지됐습니다. 이어서 FAST 후보값 1을 50ms 간격으로 13회 전송한 제한 시험에서는 R_FAN 변화가 관찰되지 않았고, NORMAL 복귀와 R_FAN=0 확인은 성공했습니다. 팬의 물리적 소음/풍량 변화 여부는 아직 관찰 기록이 없습니다.
+2026-12-07 과거 시험에서 mode 0을 한 번 재전송했으며, 드라이버는 성공을 반환했고 사후 R_FAN은 0으로 유지됐습니다. 이어서 mode 1을 13회 전송했지만 R_FAN 변화는 관찰되지 않았습니다. mode 0은 공식 ABI상 Super Silent, mode 1은 Standard입니다. 시험 전부터 R_FAN이 0이었기 때문에 mode 0 시험은 모드 변경을 입증하지 못하며, 팬의 물리적 소음/풍량 또는 RPM도 측정하지 않았습니다.
 
-공개 Lenovo 플러그인은 쓰기 IOCTL `0x831020C0`의 `W_FAN` 경로에 mode 0과 1을 반복 전송하지만, 그 NORMAL/FAST 명칭은 플러그인 내부 기준이며 공식 ABI의 모드 이름과 다릅니다. 해당 반복 루프는 이 프로젝트에서 실행하지 않았습니다. 이 저장소에서는 정상 복귀가 가능한 단발성 NORMAL 및 제한된 FAST 후보 시험만 별도 도구로 수행했으며, FAST 시험에서는 R_FAN 상태값 변화가 관찰되지 않았습니다. 이 경로는 연속적인 0~100% PWM 제어가 아닙니다.
+공개 Lenovo 플러그인은 쓰기 IOCTL `0x831020C0`에 mode 0과 1을 반복 전송하며 자체적으로 NORMAL/FAST라고 분류하지만, 이는 공식 ABI 모드 명칭과 다릅니다. 이 프로젝트의 과거 시험에서는 mode 1에도 R_FAN 상태값 변화가 관찰되지 않았습니다. 이 경로는 연속적인 0~100% PWM 제어가 아닙니다.
 
 별도의 LOQ 대상 공개 프로젝트에서 EnergyDrv 전원 모드 프리셋 요청을 사용하는 사례도 있지만, 그 구현의 검증 대상은 LOQ이며 ThinkBook 20VF 지원 증거는 없습니다. 따라서 이 모델에서 임의로 프리셋 쓰기를 시도하지 않습니다.
 
@@ -67,7 +67,7 @@ Linux 커널의 [Lenovo ideapad-laptop 구현](https://linux.googlesource.com/li
 
 ## FAST 펄스 실기기 시험 결과 (2026-12-07)
 
-사용자가 `tools/test_fast_pulse.py --pulse-fast --confirm`를 실행했습니다.
+사용자가 현재 저장소에서 제거된 과거 mode 1 반복 쓰기 시험기를 실행했습니다.
 
 - 사전 `R_FAN`: 0
 - mode 1 쓰기 `[6, 1, 1]`: 13회
@@ -80,21 +80,21 @@ Linux 커널의 [Lenovo ideapad-laptop 구현](https://linux.googlesource.com/li
 
 ## 추가 분석: 2026-12-07 Lenovo 드라이버 덤프
 
-업로드된 `AcpiVpc.sys`, `LNBITSSvc.exe`, `spio.sys`를 정적으로 분석했습니다. ACPIVPC에는 DYTC ACPI 요청(`0x8310213C`), ITHC 요청(`0x83102138`), 별도 SMTF 메서드 요청(`0x83102140`)이 확인됩니다. Lenovo ITS 서비스는 DYTC와 SMTF 요청 경로를 포함하며, ITHC 관련 로그 문자열도 있으나 서비스가 ITHC IOCTL을 직접 호출하는 연결은 아직 확인되지 않았습니다. DYTC는 Quiet/Balanced/Performance와 같은 열관리 프로파일 계열로, 직접적인 0~100% PWM 제어로 확인된 것이 아닙니다. `0x831020C0`는 EC fan_mode 명령에 대응하며, 공개 플러그인은 이 경로를 NORMAL/FAST 전환에 사용합니다. `spio.sys`는 포트/메모리 읽기·쓰기 IOCTL을 포함하지만 팬 레지스터 주소는 확인되지 않았습니다.
+업로드된 `AcpiVpc.sys`, `LNBITSSvc.exe`, `spio.sys`를 정적으로 분석했습니다. ACPIVPC에는 DYTC ACPI 요청(`0x8310213C`), GSBI 요청(`0x83102138`), ITHC 요청(`0x83102140`)이 확인됩니다. Lenovo ITS 서비스에는 DYTC/ITHC 호출 및 ITHC 온도 취득 관련 문자열이 있습니다. 이들에서 팬 목표 RPM/PWM을 직접 설정하는 경로는 아직 확인되지 않았습니다. `0x831020C0`는 EC fan_mode 쓰기 경로지만, 연속적인 0~100% PWM 제어로 확인된 것은 아닙니다. `spio.sys`는 포트/메모리 읽기·쓰기 IOCTL을 포함하지만 팬 레지스터 주소는 확인되지 않았습니다.
 
 상세한 IOCTL 분기, 바이너리 SHA-256, 정적 분석 근거 및 다음 단계를 [드라이버 분석 보고서](docs/DRIVER_REVERSE_ENGINEERING_2026-12-07.md)에 정리했습니다.
 
 ## 구현 상태
 
-기존 WMI 기반 0~100% 팬 슬라이더는 이 모델에서 필수 WMI 클래스가 없어 작동하지 않습니다. EnergyDrv의 R_FAN 읽기와 NORMAL 후보 쓰기 요청은 처리됐지만 FAST 후보 쓰기 13회 후에도 R_FAN 변화가 관찰되지 않았습니다. 반면 DYTC Quiet→Performance→Quiet 전환과 RESET을 통한 Balanced 진입 및 Quiet 복귀는 실기기에서 확인됐고, 메인 GUI에 세 프로파일 선택 기능을 통합했습니다. PWM/목표 RPM 수동 팬 제어는 미확인입니다.
+기존 WMI 기반 0~100% 팬 슬라이더는 이 모델에서 필요한 WMI 클래스가 없어 작동하지 않습니다. 과거 W_FAN mode 0/1 시험은 모드 변경과 물리적 팬 반응을 입증하지 못했습니다. DYTC Quiet/Performance/Balanced 열관리 프로파일 전환은 실기기에서 확인됐지만, 이는 사용자가 요구한 수동 RPM/PWM 제어가 아닙니다. 따라서 현재 GUI는 요청한 결과물을 제공하지 못한 상태입니다.
 
 현재 메인 `fan_control.py`는 DYTC QUERY/GET으로 현재 프로파일을 읽고, MMC(11)/Quiet(3), MMC(11)/Performance(2), STD(0)/Balanced(15)의 검증된 상태 조합을 표시합니다. Quiet/Performance는 각 SET 명령, Balanced는 RESET(0x1FF)을 사용하고 GET으로 결과를 재확인합니다. 변경 오류가 발생하면 직전의 검증된 프로파일로 복구를 시도합니다. 관리자 권한이 없으면 읽기 전용으로 동작합니다.
 
-현재 후속 작업은 DYTC 프로파일 세 가지의 GUI 상태 표시를 확인하고, Ubuntu Live USB에서 전체 DSDT/SSDT를 확보해 직접 팬 제어 메서드가 있는지 분석하는 것입니다. EC FAST 반복 시험은 R_FAN 값 변화가 없었으므로 재실행하지 않습니다.
+현재 후속 작업은 Ubuntu Live USB에서 전체 DSDT/SSDT를 확보해 이 모델에 직접 팬 목표 RPM/PWM을 지정하는 ACPI 메서드가 있는지 확인하는 것입니다. 과거 W_FAN 쓰기 시험은 재실행하지 않습니다.
 
 ## 중요한 하드웨어 제한
 
-현재 ThinkBook 20VF에서는 DYTC QUERY/GET 성공과 Quiet→Performance→Quiet 전환, RESET을 통한 Balanced 진입, Quiet 복귀가 실기기에서 확인됐습니다. EC FAST 후보 요청에서는 R_FAN 상태값 변화가 관찰되지 않았고, RPM/PWM 직접 제어는 아직 확인되지 않았습니다.
+현재 ThinkBook 20VF에서는 DYTC 프로파일 전환만 실기기에서 검증됐습니다. EC fan_mode 시험은 RPM/PWM 제어 또는 실제 팬 회전 변화를 입증하지 못했습니다. 수동 RPM/PWM 직접 제어는 아직 확인되지 않았습니다.
 
 이 프로젝트는 임의 EC 주소, 미확인 WMI 명령, 팬 PWM을 직접 조절한다고 입증되지 않은 IOCTL을 사용하지 않습니다. 프로파일 변경은 Lenovo 펌웨어의 열관리 정책에 따라 팬과 CPU 전력/성능 동작을 함께 바꿀 수 있습니다. 앱은 팬 RPM을 측정하지 않습니다. 전원 차단이나 강제 종료 시점에 프로파일 복구를 보장하지 않으므로, 현재 선택한 프로파일은 앱을 닫아도 유지됩니다. 필요하면 GUI 또는 Lenovo Vantage에서 Quiet, Balanced, Performance 중 원하는 프로파일로 되돌리십시오.
 

@@ -1,212 +1,424 @@
 from __future__ import annotations
 
 import ctypes
-import json
-import math
 import os
-from pathlib import Path
-import subprocess
-import sys
 import threading
+import time
 import tkinter as tk
+from ctypes import wintypes
 from tkinter import ttk
 from typing import Any, Callable
 
 
-APP_TITLE = "ThinkBook 14 G2 ARE Fan Control"
-ROOT = Path(__file__).resolve().parent
-BRIDGE = ROOT / "tools" / "wmi_bridge.ps1"
-WATCHDOG = ROOT / "tools" / "failsafe_watchdog.py"
-POLL_MS = 5000
+APP_TITLE = "ThinkBook 14 G2 ARE Thermal Profiles"
+DEVICE_PATH = r"\\.\EnergyDrv"
+
+GENERIC_READ = 0x80000000
+GENERIC_WRITE = 0x40000000
+OPEN_EXISTING = 3
+FILE_ATTRIBUTE_NORMAL = 0x80
+
+IOCTL_DYTC = 0x8310213C
+DYTC_CMD_QUERY = 0
+DYTC_CMD_GET = 2
+
+DYTC_QUERY_ENABLE_BIT = 8
+DYTC_QUERY_SUBREV_BIT = 16
+DYTC_QUERY_REV_BIT = 28
+
+DYTC_FUNCTION_MMC = 11
+DYTC_MODE_PERFORMANCE = 2
+DYTC_MODE_QUIET = 3
+
+DYTC_SET_MMC_PERFORMANCE = 0x0012B001
+DYTC_SET_MMC_QUIET = 0x0013B001
+
+PROFILE_NAMES = {
+    DYTC_MODE_QUIET: "Quiet / 저소음",
+    DYTC_MODE_PERFORMANCE: "Performance / 고성능",
+    15: "Balanced / 균형 (RESET 검증 대기)",
+}
 
 
 def is_admin() -> bool:
     try:
-        return bool(ctypes.windll.shell32.IsUserAnAdmin())
+        shell32 = ctypes.WinDLL("shell32")
+        shell32.IsUserAnAdmin.restype = wintypes.BOOL
+        return bool(shell32.IsUserAnAdmin())
     except Exception:
         return False
 
 
-def effective_rpm_range(minimum: int, maximum: int) -> tuple[int, int]:
-    """Return the hardware-reported RPM range aligned to 100 RPM steps."""
-    low = int(math.ceil(minimum / 100.0) * 100)
-    high = int(math.floor(maximum / 100.0) * 100)
-    if minimum <= 0 or maximum <= minimum or high <= low:
-        raise ValueError("펌웨어가 제공한 팬 RPM 범위가 유효하지 않습니다.")
-    return low, high
+class LenovoDytc:
+    """Minimal EnergyDrv DYTC client for the verified MMC profile path."""
+
+    @staticmethod
+    def _open(access: int):
+        kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+
+        create_file = kernel32.CreateFileW
+        create_file.argtypes = [
+            wintypes.LPCWSTR,
+            wintypes.DWORD,
+            wintypes.DWORD,
+            ctypes.c_void_p,
+            wintypes.DWORD,
+            wintypes.DWORD,
+            wintypes.HANDLE,
+        ]
+        create_file.restype = wintypes.HANDLE
+
+        device_io_control = kernel32.DeviceIoControl
+        device_io_control.argtypes = [
+            wintypes.HANDLE,
+            wintypes.DWORD,
+            ctypes.c_void_p,
+            wintypes.DWORD,
+            ctypes.c_void_p,
+            wintypes.DWORD,
+            ctypes.POINTER(wintypes.DWORD),
+            ctypes.c_void_p,
+        ]
+        device_io_control.restype = wintypes.BOOL
+
+        close_handle = kernel32.CloseHandle
+        close_handle.argtypes = [wintypes.HANDLE]
+        close_handle.restype = wintypes.BOOL
+
+        handle = create_file(
+            DEVICE_PATH,
+            access,
+            0,
+            None,
+            OPEN_EXISTING,
+            FILE_ATTRIBUTE_NORMAL,
+            None,
+        )
+        if handle == ctypes.c_void_p(-1).value:
+            code = ctypes.get_last_error()
+            raise OSError(code, ctypes.FormatError(code).strip())
+
+        return kernel32, handle, device_io_control, close_handle
+
+    @staticmethod
+    def _call(device_io_control, handle, command: int) -> int:
+        request = wintypes.DWORD(command)
+        response = wintypes.DWORD(0)
+        returned = wintypes.DWORD(0)
+
+        ok = device_io_control(
+            handle,
+            IOCTL_DYTC,
+            ctypes.byref(request),
+            ctypes.sizeof(request),
+            ctypes.byref(response),
+            ctypes.sizeof(response),
+            ctypes.byref(returned),
+            None,
+        )
+        if not ok:
+            code = ctypes.get_last_error()
+            raise OSError(
+                code,
+                f"DYTC 0x{command:08X}: {ctypes.FormatError(code).strip()}",
+            )
+        if returned.value != 4:
+            raise RuntimeError(
+                f"DYTC 0x{command:08X}: {returned.value} bytes returned; expected 4"
+            )
+        return response.value
+
+    @staticmethod
+    def _decode(raw: int) -> tuple[int, int]:
+        function = (raw >> 8) & 0xF
+        mode = (raw >> 12) & 0xF
+        return function, mode
+
+    def read_status(self) -> dict[str, Any]:
+        library, handle, ioctl, close = self._open(GENERIC_READ)
+        try:
+            query = self._call(ioctl, handle, DYTC_CMD_QUERY)
+            enabled = bool((query >> DYTC_QUERY_ENABLE_BIT) & 1)
+            revision = (query >> DYTC_QUERY_REV_BIT) & 0xF
+            subrevision = (query >> DYTC_QUERY_SUBREV_BIT) & 0xFFF
+            if not enabled:
+                raise RuntimeError("DYTC 기능이 펌웨어에서 비활성화되어 있습니다.")
+            if revision < 5:
+                raise RuntimeError(
+                    f"확인된 DYTC 리비전은 {revision}입니다. 이 앱은 리비전 5 이상만 지원합니다."
+                )
+
+            raw = self._call(ioctl, handle, DYTC_CMD_GET)
+            function, mode = self._decode(raw)
+            return {
+                "query_raw": query,
+                "enabled": enabled,
+                "revision": revision,
+                "subrevision": subrevision,
+                "raw": raw,
+                "function": function,
+                "mode": mode,
+                "profile": PROFILE_NAMES.get(mode, f"알 수 없는 모드 ({mode})"),
+            }
+        finally:
+            close(handle)
+
+    def apply_profile(self, target_mode: int) -> dict[str, Any]:
+        commands = {
+            DYTC_MODE_QUIET: DYTC_SET_MMC_QUIET,
+            DYTC_MODE_PERFORMANCE: DYTC_SET_MMC_PERFORMANCE,
+        }
+        if target_mode not in commands:
+            raise ValueError("검증되지 않은 DYTC 프로파일은 설정할 수 없습니다.")
+
+        library, handle, ioctl, close = self._open(GENERIC_READ | GENERIC_WRITE)
+        previous_mode: int | None = None
+        write_attempted = False
+        try:
+            query = self._call(ioctl, handle, DYTC_CMD_QUERY)
+            enabled = bool((query >> DYTC_QUERY_ENABLE_BIT) & 1)
+            revision = (query >> DYTC_QUERY_REV_BIT) & 0xF
+            if not enabled or revision < 5:
+                raise RuntimeError("DYTC QUERY 기능 또는 리비전 확인에 실패했습니다.")
+
+            before_raw = self._call(ioctl, handle, DYTC_CMD_GET)
+            function, previous_mode = self._decode(before_raw)
+            if function != DYTC_FUNCTION_MMC:
+                raise RuntimeError(
+                    f"현재 DYTC function={function}입니다. "
+                    "이 앱에서 검증한 MMC(11) 상태가 아니므로 변경하지 않았습니다."
+                )
+            if previous_mode not in (
+                DYTC_MODE_QUIET,
+                DYTC_MODE_PERFORMANCE,
+            ):
+                raise RuntimeError(
+                    f"현재 mode={previous_mode}입니다. "
+                    "Quiet/Performance 이외의 상태에서는 변경을 잠급니다."
+                )
+            if previous_mode == target_mode:
+                return {
+                    "before_raw": before_raw,
+                    "after_raw": before_raw,
+                    "mode": previous_mode,
+                    "unchanged": True,
+                    "restored": True,
+                }
+
+            write_attempted = True
+            self._call(ioctl, handle, commands[target_mode])
+            time.sleep(0.35)
+
+            after_raw = self._call(ioctl, handle, DYTC_CMD_GET)
+            after_function, after_mode = self._decode(after_raw)
+            if (
+                after_function == DYTC_FUNCTION_MMC
+                and after_mode == target_mode
+            ):
+                return {
+                    "before_raw": before_raw,
+                    "after_raw": after_raw,
+                    "mode": after_mode,
+                    "unchanged": False,
+                    "restored": True,
+                }
+
+            # Roll back only to the exact previous profile, both of which
+            # have already been successfully tested on this user's machine.
+            rollback_command = commands[previous_mode]
+            rollback_error = None
+            try:
+                self._call(ioctl, handle, rollback_command)
+                time.sleep(0.35)
+                rollback_raw = self._call(ioctl, handle, DYTC_CMD_GET)
+                rollback_function, rollback_mode = self._decode(rollback_raw)
+                if (
+                    rollback_function == DYTC_FUNCTION_MMC
+                    and rollback_mode == previous_mode
+                ):
+                    rollback_error = None
+                else:
+                    rollback_error = (
+                        f"이전 프로파일 복귀 확인 실패: 0x{rollback_raw:08X}"
+                    )
+            except Exception as exc:
+                rollback_error = str(exc)
+
+            detail = (
+                f"요청한 프로파일을 확인하지 못했습니다. "
+                f"사후 GET=0x{after_raw:08X}."
+            )
+            if rollback_error:
+                detail += f" 이전 프로파일 복구도 확인되지 않았습니다: {rollback_error}"
+            else:
+                detail += " 이전 프로파일로 복구한 것을 확인했습니다."
+            raise RuntimeError(detail)
+
+        except Exception:
+            # If a SET was sent but later communication failed, make one
+            # best-effort restore to the previously verified Quiet/Performance.
+            # Do not issue an unverified RESET or an EC fan-mode write here.
+            if write_attempted and previous_mode in (
+                DYTC_MODE_QUIET,
+                DYTC_MODE_PERFORMANCE,
+            ):
+                try:
+                    restore_command = commands[previous_mode]
+                    self._call(ioctl, handle, restore_command)
+                    time.sleep(0.35)
+                    restored_raw = self._call(ioctl, handle, DYTC_CMD_GET)
+                    restored_function, restored_mode = self._decode(restored_raw)
+                    if (
+                        restored_function != DYTC_FUNCTION_MMC
+                        or restored_mode != previous_mode
+                    ):
+                        raise RuntimeError(
+                            f"restore GET mismatch: 0x{restored_raw:08X}"
+                        )
+                except Exception as restore_exc:
+                    raise RuntimeError(
+                        f"DYTC 설정 중 오류가 발생했고 이전 상태 복구도 확인되지 않았습니다: "
+                        f"{restore_exc}"
+                    )
+            raise
+        finally:
+            close(handle)
 
 
-def percent_to_rpm(percent: int, minimum: int, maximum: int) -> int:
-    """Map 1..100% to target RPM. 0 means firmware automatic mode."""
-    percent = max(0, min(100, int(percent)))
-    if percent == 0:
-        return 0
-    low, high = effective_rpm_range(minimum, maximum)
-    desired = low + (high - low) * percent / 100.0
-    rpm = int(desired // 100) * 100
-    return max(low, min(high, rpm))
-
-
-class FanApp:
+class ProfileApp:
     def __init__(self, root: tk.Tk) -> None:
         self.root = root
         self.root.title(APP_TITLE)
-        self.root.geometry("560x430")
-        self.root.minsize(500, 390)
+        self.root.geometry("560x420")
+        self.root.minsize(500, 380)
 
+        self.backend = LenovoDytc()
         self.admin = is_admin()
-        self.supported = False
         self.busy = False
-        self.closing_requested = False
-        self.closing = False
-        self.manual_active = False
-        self.read_errors = 0
-        self.minimum = 0
-        self.maximum = 0
-        self.current_percent = 0
+        self.supported = False
+        self.current_function: int | None = None
+        self.current_mode: int | None = None
 
-        self.status_var = tk.StringVar(value="Lenovo 펌웨어 인터페이스 확인 중...")
-        self.device_var = tk.StringVar(value="장치 정보 확인 중")
-        self.rpm_var = tk.StringVar(value="현재 팬 속도: -- RPM")
-        self.range_var = tk.StringVar(value="팬 RPM 범위: --")
-        self.preview_var = tk.StringVar(value="선택: 0% (BIOS 자동 제어)")
-        self.admin_var = tk.StringVar(
-            value="관리자 권한으로 실행됨" if self.admin else
-            "읽기 전용: run_as_admin.bat로 관리자 권한 실행 필요"
+        self.profile_var = tk.StringVar(value="DYTC 상태 확인 중...")
+        self.raw_var = tk.StringVar(value="원시 상태: --")
+        self.firmware_var = tk.StringVar(value="DYTC 리비전: --")
+        self.permission_var = tk.StringVar(
+            value=(
+                "관리자 권한으로 실행됨"
+                if self.admin
+                else "읽기 전용: 설정 변경에는 관리자 권한이 필요합니다."
+            )
         )
+        self.status_var = tk.StringVar(value="EnergyDrv / DYTC 확인 중...")
 
         self._build_ui()
-        self.root.protocol("WM_DELETE_WINDOW", self.on_close)
-        self._run_async("probe", self._on_probe)
+        self.root.protocol("WM_DELETE_WINDOW", self.root.destroy)
+        self.refresh()
 
     def _build_ui(self) -> None:
         outer = ttk.Frame(self.root, padding=18)
         outer.pack(fill="both", expand=True)
 
-        ttk.Label(outer, text=APP_TITLE, font=("Segoe UI", 16, "bold")).pack(anchor="w")
+        ttk.Label(
+            outer, text=APP_TITLE, font=("Segoe UI", 16, "bold")
+        ).pack(anchor="w")
         ttk.Label(
             outer,
-            text="Lenovo WMI 기반 목표 RPM 제어 · Fan 1",
+            text="Lenovo EnergyDrv · DYTC 열관리 프로파일",
             foreground="#555555",
-        ).pack(anchor="w", pady=(2, 14))
+        ).pack(anchor="w", pady=(3, 14))
 
-        info = ttk.LabelFrame(outer, text="장치 상태", padding=12)
+        info = ttk.LabelFrame(outer, text="ThinkBook 14 G2 ARE · 20VF", padding=12)
         info.pack(fill="x")
-        ttk.Label(info, textvariable=self.device_var).pack(anchor="w")
-        ttk.Label(info, textvariable=self.rpm_var, font=("Segoe UI", 12, "bold")).pack(
-            anchor="w", pady=(8, 2)
-        )
-        ttk.Label(info, textvariable=self.range_var).pack(anchor="w")
-        ttk.Label(info, textvariable=self.admin_var, foreground="#555555").pack(
-            anchor="w", pady=(6, 0)
-        )
+        ttk.Label(
+            info,
+            textvariable=self.profile_var,
+            font=("Segoe UI", 15, "bold"),
+        ).pack(anchor="w")
+        ttk.Label(info, textvariable=self.raw_var).pack(anchor="w", pady=(7, 0))
+        ttk.Label(info, textvariable=self.firmware_var).pack(anchor="w", pady=(3, 0))
+        ttk.Label(
+            info, textvariable=self.permission_var, foreground="#555555"
+        ).pack(anchor="w", pady=(7, 0))
 
-        control = ttk.LabelFrame(outer, text="팬 목표 속도", padding=12)
+        control = ttk.LabelFrame(outer, text="열관리 프로파일", padding=12)
         control.pack(fill="x", pady=(14, 10))
 
-        self.scale = ttk.Scale(
-            control, from_=0, to=100, orient="horizontal",
-            command=self._on_slider, state="disabled"
-        )
-        self.scale.pack(fill="x", padx=4, pady=(4, 8))
-        ttk.Label(control, textvariable=self.preview_var).pack(anchor="w")
-
         buttons = ttk.Frame(control)
-        buttons.pack(fill="x", pady=(10, 0))
-        self.auto_button = ttk.Button(
-            buttons, text="자동 제어 복원 (0%)", command=self.set_auto, state="disabled"
+        buttons.pack(fill="x")
+        self.quiet_button = ttk.Button(
+            buttons,
+            text="Quiet · 저소음",
+            command=lambda: self.apply(DYTC_MODE_QUIET),
+            state="disabled",
         )
-        self.auto_button.pack(side="left")
-        self.apply_button = ttk.Button(
-            buttons, text="선택한 속도 적용", command=self.apply_speed, state="disabled"
+        self.quiet_button.pack(side="left", fill="x", expand=True, padx=(0, 5))
+        self.performance_button = ttk.Button(
+            buttons,
+            text="Performance · 고성능",
+            command=lambda: self.apply(DYTC_MODE_PERFORMANCE),
+            state="disabled",
         )
-        self.apply_button.pack(side="right")
+        self.performance_button.pack(side="left", fill="x", expand=True, padx=(5, 0))
 
+        self.refresh_button = ttk.Button(
+            control, text="현재 프로파일 다시 읽기", command=self.refresh
+        )
+        self.refresh_button.pack(fill="x", pady=(10, 0))
+
+        note = (
+            "이 기능은 Lenovo 펌웨어의 Quiet/Performance 프로파일을 전환합니다. "
+            "팬 RPM이나 PWM 듀티를 직접 지정하지 않으며, 실제 팬 동작은 온도·부하·펌웨어 "
+            "정책에 따라 달라집니다. Balanced 프로파일은 RESET 동작의 실기기 검증 전까지 "
+            "이 GUI에서 변경할 수 없습니다."
+        )
         ttk.Label(
             outer,
-            text=(
-                "주의: 0%는 팬 정지가 아닌 BIOS 자동 제어입니다. "
-                "1~100%는 펌웨어가 제공한 최소~최대 RPM 범위에 매핑됩니다. "
-                "냉각을 위해 낮은 속도를 장시간 사용하지 마십시오."
-            ),
+            text=note,
             wraplength=510,
             foreground="#8A3B12",
-        ).pack(anchor="w", pady=(4, 8))
+        ).pack(anchor="w", pady=(6, 10))
 
         ttk.Label(
-            outer,
-            textvariable=self.status_var,
-            wraplength=510,
-            foreground="#333333",
-        ).pack(anchor="w", pady=(4, 0))
+            outer, textvariable=self.status_var, wraplength=510
+        ).pack(anchor="w")
 
-    def _run_powershell(self, action: str, value: int | None = None) -> dict[str, Any]:
-        if not BRIDGE.exists():
-            raise RuntimeError(f"WMI 브리지 파일을 찾을 수 없습니다: {BRIDGE}")
-        command = [
-            "powershell.exe", "-NoLogo", "-NoProfile", "-NonInteractive",
-            "-ExecutionPolicy", "Bypass", "-File", str(BRIDGE),
-            "-Action", action,
-        ]
-        if value is not None:
-            command.extend(["-Value", str(int(value))])
-
-        completed = subprocess.run(
-            command,
-            cwd=str(ROOT),
-            capture_output=True,
-            text=True,
-            encoding="utf-8",
-            errors="replace",
-            timeout=12,
-            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
-            check=False,
+    def _set_busy(self, busy: bool) -> None:
+        self.busy = busy
+        self.refresh_button.configure(state="disabled" if busy else "normal")
+        can_write = (
+            self.supported
+            and self.admin
+            and not busy
+            and self.current_function == DYTC_FUNCTION_MMC
+            and self.current_mode in (
+                DYTC_MODE_QUIET,
+                DYTC_MODE_PERFORMANCE,
+            )
         )
-
-        lines = [line.strip() for line in completed.stdout.splitlines() if line.strip()]
-        payload: dict[str, Any] | None = None
-        for line in reversed(lines):
-            try:
-                parsed = json.loads(line)
-                if isinstance(parsed, dict) and ("ok" in parsed or "supported" in parsed):
-                    payload = parsed
-                    break
-            except json.JSONDecodeError:
-                continue
-
-        if payload is None:
-            detail = completed.stderr.strip() or completed.stdout.strip()
-            raise RuntimeError(detail or f"PowerShell 실행 실패 (exit {completed.returncode})")
-        if not payload.get("ok", False):
-            raise RuntimeError(str(payload.get("error", "WMI 명령 실패")))
-        return payload
+        state = "normal" if can_write else "disabled"
+        self.quiet_button.configure(state=state)
+        self.performance_button.configure(state=state)
 
     def _run_async(
         self,
-        action: str,
+        work: Callable[[], dict[str, Any]],
         callback: Callable[[dict[str, Any] | None, Exception | None], None],
-        value: int | None = None,
     ) -> None:
-        if self.busy or self.closing:
+        if self.busy:
             return
-        self.busy = True
-        self._refresh_controls()
+        self._set_busy(True)
 
         def worker() -> None:
-            result: dict[str, Any] | None = None
-            error: Exception | None = None
+            result = None
+            error = None
             try:
-                result = self._run_powershell(action, value)
+                result = work()
             except Exception as exc:
                 error = exc
 
             def finish() -> None:
-                self.busy = False
-                if self.closing_requested and not self.closing:
-                    self.closing_requested = False
-                    self.on_close()
-                    return
-                self._refresh_controls()
+                self._set_busy(False)
                 callback(result, error)
 
             try:
@@ -216,182 +428,95 @@ class FanApp:
 
         threading.Thread(target=worker, daemon=True).start()
 
-    def _refresh_controls(self) -> None:
-        enabled = self.supported and self.admin and not self.busy and not self.closing
-        state = "normal" if enabled else "disabled"
-        self.scale.configure(state=state)
-        self.auto_button.configure(state=state)
-        self.apply_button.configure(state=state)
+    def refresh(self) -> None:
+        self.status_var.set("DYTC QUERY/GET 읽기 중...")
+        self._run_async(self.backend.read_status, self._on_refresh)
 
-    def _on_probe(
-        self, result: dict[str, Any] | None, error: Exception | None
-    ) -> None:
-        if error:
-            self.status_var.set(f"하드웨어 진단 실패: {error}")
-            return
-        assert result is not None
-        if not result.get("supported"):
-            self.device_var.set(str(result.get("device", "Lenovo 장치")))
-            self.status_var.set(
-                "수동 팬 제어를 사용할 수 없습니다. " +
-                str(result.get("reason", "필수 WMI 기능 또는 RPM 정보가 없습니다."))
-            )
-            return
-
-        self.minimum = int(result["min_rpm"])
-        self.maximum = int(result["max_rpm"])
-        self.supported = True
-        self.device_var.set(
-            f"모델: {result.get('model', '20VF')}  |  BIOS: {result.get('bios', '확인 불가')}"
-        )
-        self.range_var.set(f"펌웨어 Fan 1 범위: {self.minimum:,}~{self.maximum:,} RPM")
-        self.rpm_var.set(f"현재 팬 속도: {int(result.get('current_rpm', 0)):,} RPM")
-        self.status_var.set("Fan 1 제어 기능 확인 완료. 시작 시 자동 제어를 적용합니다.")
-        self._spawn_watchdog()
-
-        if not self.admin:
-            self.status_var.set(
-                "팬 제어 인터페이스는 지원됩니다. 실제 설정은 관리자 권한이 필요합니다. "
-                "run_as_admin.bat를 실행하십시오."
-            )
-            self._refresh_controls()
-            self.root.after(POLL_MS, self._poll)
-            return
-
-        self._run_async("set", self._on_startup_auto, value=0)
-
-    def _on_startup_auto(
-        self, result: dict[str, Any] | None, error: Exception | None
+    def _on_refresh(
+        self,
+        result: dict[str, Any] | None,
+        error: Exception | None,
     ) -> None:
         if error:
             self.supported = False
-            self.status_var.set(f"자동 모드 초기화 실패. 수동 제어를 잠급니다: {error}")
-            self._refresh_controls()
+            self.current_function = None
+            self.current_mode = None
+            self.profile_var.set("DYTC 상태 확인 실패")
+            self.raw_var.set("원시 상태: --")
+            self.firmware_var.set("DYTC 리비전: --")
+            self.status_var.set(str(error))
+            self._set_busy(False)
             return
-        self.manual_active = False
-        self.status_var.set("준비 완료: BIOS 자동 팬 제어 상태입니다.")
-        self._refresh_controls()
-        self.root.after(POLL_MS, self._poll)
 
-    def _spawn_watchdog(self) -> None:
-        if not self.admin or not WATCHDOG.exists():
-            return
-        try:
-            subprocess.Popen(
-                [sys.executable, str(WATCHDOG), str(os.getpid()), str(BRIDGE)],
-                cwd=str(ROOT),
-                stdin=subprocess.DEVNULL,
-                stdout=subprocess.DEVNULL,
-                stderr=subprocess.DEVNULL,
-                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
-                close_fds=True,
+        assert result is not None
+        self.supported = True
+        self.current_function = int(result["function"])
+        self.current_mode = int(result["mode"])
+        self.profile_var.set(str(result["profile"]))
+        self.raw_var.set(f"GET 원시값: 0x{int(result['raw']):08X}")
+        self.firmware_var.set(
+            f"DYTC revision {result['revision']} · subrevision {result['subrevision']} · "
+            f"function {result['function']}"
+        )
+
+        if self.current_function != DYTC_FUNCTION_MMC:
+            self.status_var.set(
+                f"현재 function={self.current_function}입니다. "
+                "검증된 MMC 경로가 아니므로 프로파일 쓰기를 잠급니다."
             )
-        except Exception as exc:
-            self.status_var.set(f"주의: 종료 감시 프로세스를 시작하지 못했습니다: {exc}")
+        elif self.current_mode not in (
+            DYTC_MODE_QUIET,
+            DYTC_MODE_PERFORMANCE,
+        ):
+            self.status_var.set(
+                f"현재 mode={self.current_mode}입니다. "
+                "Quiet/Performance 외 프로파일은 실기기 검증 전까지 변경하지 않습니다."
+            )
+        else:
+            self.status_var.set(
+                "현재 펌웨어 프로파일을 읽었습니다. Quiet 또는 Performance를 선택할 수 있습니다."
+                if self.admin
+                else "현재 프로파일을 읽었습니다. 변경하려면 run_as_admin.bat로 관리자 실행하세요."
+            )
+        self._set_busy(False)
 
-    def _poll(self) -> None:
-        if self.closing:
+    def apply(self, target_mode: int) -> None:
+        if not self.admin:
+            self.status_var.set("설정 변경에는 관리자 권한이 필요합니다.")
             return
-        if self.supported and self.admin and not self.busy:
-            self._run_async("read", self._on_read)
-        self.root.after(POLL_MS, self._poll)
+        target_name = PROFILE_NAMES[target_mode]
+        self.status_var.set(f"{target_name} 프로파일 적용 중...")
 
-    def _on_read(
-        self, result: dict[str, Any] | None, error: Exception | None
+        def work() -> dict[str, Any]:
+            return self.backend.apply_profile(target_mode)
+
+        self._run_async(work, self._on_apply)
+
+    def _on_apply(
+        self,
+        result: dict[str, Any] | None,
+        error: Exception | None,
     ) -> None:
         if error:
-            self.read_errors += 1
-            self.status_var.set(f"팬 RPM 조회 오류 ({self.read_errors}/2): {error}")
-            if self.read_errors >= 2 and self.manual_active and self.admin:
-                self.status_var.set("RPM 조회가 반복 실패하여 자동 팬 제어로 복귀합니다.")
-                self.set_auto()
+            self.status_var.set(f"프로파일 적용 실패: {error}")
+            self.refresh()
             return
         assert result is not None
-        self.read_errors = 0
-        rpm = int(result.get("current_rpm", 0))
-        self.rpm_var.set(f"현재 팬 속도: {rpm:,} RPM")
-
-    def _on_slider(self, value: str) -> None:
-        percent = max(0, min(100, int(round(float(value)))))
-        self.current_percent = percent
-        if percent == 0:
-            self.preview_var.set("선택: 0% · BIOS/EC 자동 제어")
-        elif self.minimum and self.maximum:
-            rpm = percent_to_rpm(percent, self.minimum, self.maximum)
-            self.preview_var.set(f"선택: {percent}% · 목표 약 {rpm:,} RPM")
+        if result.get("unchanged"):
+            self.status_var.set("이미 해당 프로파일이 적용되어 있습니다.")
         else:
-            self.preview_var.set(f"선택: {percent}%")
-
-    def apply_speed(self) -> None:
-        if not self.supported or not self.admin or self.busy:
-            return
-        percent = int(round(float(self.scale.get())))
-        rpm = percent_to_rpm(percent, self.minimum, self.maximum)
-        self.status_var.set(
-            "자동 팬 제어 적용 중..." if rpm == 0 else f"목표 {rpm:,} RPM 적용 중..."
-        )
-        self._run_async("set", self._on_speed_applied, value=rpm)
-
-    def _on_speed_applied(
-        self, result: dict[str, Any] | None, error: Exception | None
-    ) -> None:
-        if error:
-            self.status_var.set(f"팬 속도 적용 실패: {error} · 자동 모드 복원을 시도합니다.")
-            self._run_async("set", self._on_auto_applied, value=0)
-            return
-        percent = int(round(float(self.scale.get())))
-        self.manual_active = percent > 0
-        rpm = int(result.get("target_rpm", 0)) if result else 0
-        if rpm == 0:
-            self.status_var.set("BIOS/EC 자동 팬 제어로 복귀했습니다.")
-        else:
-            self.status_var.set(f"목표 팬 속도 {rpm:,} RPM ({percent}%)을 적용했습니다.")
-
-    def set_auto(self) -> None:
-        if not self.supported or not self.admin or self.busy:
-            return
-        self.scale.set(0)
-        self._on_slider("0")
-        self.status_var.set("BIOS/EC 자동 팬 제어 복원 중...")
-        self._run_async("set", self._on_auto_applied, value=0)
-
-    def _on_auto_applied(
-        self, result: dict[str, Any] | None, error: Exception | None
-    ) -> None:
-        if error:
-            self.status_var.set(f"자동 팬 제어 복원 실패: {error}")
-            return
-        self.manual_active = False
-        self.status_var.set("BIOS/EC 자동 팬 제어로 복귀했습니다.")
-
-    def on_close(self) -> None:
-        if self.closing:
-            return
-        if self.busy:
-            self.closing_requested = True
-            self.status_var.set("현재 작업이 끝나면 자동 팬 제어를 복원하고 종료합니다.")
-            return
-        if self.supported and self.admin:
-            self.closing = True
-            self.status_var.set("종료 전 자동 팬 제어 복원 중...")
-            self._refresh_controls()
-
-            def done(_result: dict[str, Any] | None, _error: Exception | None) -> None:
-                self.root.destroy()
-
-            self.closing = False
-            self._run_async("set", done, value=0)
-            self.closing = True
-        else:
-            self.root.destroy()
+            self.status_var.set(
+                "프로파일 변경 및 GET 확인 성공. 팬 RPM/PWM 값은 측정하지 않았습니다."
+            )
+        self.refresh()
 
 
 def main() -> int:
     if os.name != "nt":
-        print("이 프로그램은 Windows 11 전용입니다.")
+        print("이 프로그램은 Windows 전용입니다.")
         return 1
     root = tk.Tk()
-    FanApp(root)
+    ProfileApp(root)
     root.mainloop()
     return 0
 

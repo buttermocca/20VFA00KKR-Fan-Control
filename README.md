@@ -167,6 +167,14 @@ Lenovo ACPI Virtual Power Controller의 EnergyDrv 읽기 전용 확인:
 
 실기기에서 확인된 현재 DYTC 상태는 `MMC (desk) / Quiet`입니다. 최신 Linux Lenovo 드라이버의 플랫폼 프로파일 구현은 이 function을 유지하면서 DYTC SET 명령으로 Performance 또는 Quiet을 설정하고, Balanced로 복귀할 때는 RESET 명령을 사용합니다. 이 프로젝트는 현재값이 정확히 MMC/Quiet일 때만 시험하도록 제한한 `tools/test_dytc_performance.py`를 추가했습니다.
 
+실기기 결과(2026-12-07):
+- 사전 GET: `0x08003B01` → MMC / Quiet (11 / 3)
+- Performance SET: `0x0012B001` → 사후 GET `0x08002B01`, MMC / Performance (11 / 2)
+- Quiet 복귀 SET: `0x0013B001` → 복귀 GET `0x08003B01`, MMC / Quiet (11 / 3)
+- Quiet 복귀 검증: PASS
+
+따라서 이 모델에서 DYTC 프로파일 변경과 복귀가 실제로 확인됐습니다. 다만 RPM/PWM 값이나 팬의 물리적 소음·풍량 변화는 이 로그에 포함되지 않았으므로 수동 팬 속도 제어가 입증된 것은 아닙니다.
+
 관리자 PowerShell에서 다음 명령을 실행하면 Performance 프로파일을 잠시 적용한 뒤 원래 Quiet으로 복구합니다.
 
     py -3 .\\tools\\test_dytc_performance.py --test-performance --confirm

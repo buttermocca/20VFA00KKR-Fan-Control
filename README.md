@@ -217,3 +217,16 @@ Lenovo DYTC 기능/버전 조회 (읽기 전용):
 - ThinkBook 14 G2 ARE 지원 페이지: https://pcsupport.lenovo.com/us/en/products/laptops-and-netbooks/thinkbook-series/thinkbook-14-g2-are/20vf/downloads
 
 이 프로젝트는 Lenovo 공식 소프트웨어가 아닙니다. Lenovo 제품 또는 펌웨어와 관련된 보증을 제공하지 않습니다.
+
+
+## 2026-12-07 ACPI 덤프에서 발견한 팬 제어 메서드
+
+전체 DSDT 1개와 SSDT 21개를 분석하는 과정에서 `\_SB.PCI0.LPC0.EC0` 아래에 `FANG(1 인수)` 및 `FANW(2 인수)`가 확인됐습니다. 두 메서드는 Mutex로 보호되는 인덱스 기반 EC 데이터 읽기/쓰기 래퍼입니다. 이 발견은 수동 팬 제어를 위한 중요한 후보 경로입니다.
+
+Linux upstream `thinkpad_acpi`의 E531 구현도 동일한 메서드 이름을 사용하고 `0x8100`, `0x8102`, `0x8106`을 읽거나 써서 0~100% 팬 설정을 구현합니다. 그러나 해당 값 매핑은 E531에서 검증된 것이며 ThinkBook 20VF에서 검증된 것은 아닙니다. 현재 이 프로젝트는 이 인덱스를 실제 노트북에 쓰지 않았습니다. 먼저 `FANG` 읽기만으로 값을 비교할 수 있는 합법적인 Windows ACPI 평가 경로를 확보해야 합니다. 자세한 내용은 [드라이버 역공학 보고서](docs/DRIVER_REVERSE_ENGINEERING_2026-12-07.md)의 15절을 참조하십시오.
+
+EC 장치의 Windows PnP 정보만 읽는 진단 스크립트:
+
+    powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\\tools\\inspect_acpi_ec.ps1
+
+이 도구는 `ACPI\\PNP0C09` 장치의 인스턴스 ID, 서비스, 필터 및 서명 드라이버 정보를 조회합니다. ACPI 메서드나 EC 레지스터를 호출하지 않습니다.

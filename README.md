@@ -230,3 +230,14 @@ EC 장치의 Windows PnP 정보만 읽는 진단 스크립트:
     powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\\tools\\inspect_acpi_ec.ps1
 
 이 도구는 `ACPI\\PNP0C09` 장치의 인스턴스 ID, 서비스, 필터 및 서명 드라이버 정보를 조회합니다. ACPI 메서드나 EC 레지스터를 호출하지 않습니다.
+
+
+## Windows 장치 스택 확인 결과 (2026-12-07)
+
+- `ACPI\\PNP0C09\\4&2cc38e7b&0` / BIOS path `\\_SB.PCI0.LPC0.EC0`: Started, ACPI driver stack, ProblemCode 0.
+- `ACPI\\VPC2004\\0` / BIOS path `\\_SB.PCI0.LPC0.EC0.VPC0`: Started, Lenovo `ACPIVPC` service, `AcpiVpc.sys` 15.11.30.14, stack ACPIVPC → ACPI. This is the existing `EnergyDrv` path.
+- `ACPI\\IDEA2004\\5&34fdda09&0` / BIOS path `\\_SB.PCI0.LPC0.EC0.ITSD`: PnP device state Stopped, Lenovo Notebook ITS 4.1.21.18. Do not start or alter it just for fan testing.
+
+DSDT places `FANG` / `FANW` directly under EC0, while ACPIVPC is attached to the child VPC0 stack. Windows `IOCTL_ACPI_EVAL_METHOD` evaluates immediate child methods of the PDO targeted by a device-stack driver; `IOCTL_ACPI_EVAL_METHOD_EX` evaluates descendants. Therefore the VPC0 EnergyDrv path is not assumed to be able to invoke its parent EC0's FANG method. A dedicated, device-specific UMDF 2 or KMDF filter on the EC0 / PNP0C09 stack is the documented route to evaluate FANG from that stack. Such a filter must safely pass through all unrelated I/O. No filter has been installed and no FANG/FANW runtime call has been made yet.
+
+Microsoft references: [synchronous ACPI method evaluation](https://learn.microsoft.com/en-us/windows-hardware/drivers/acpi/evaluating-acpi-control-methods-synchronously), [UMDF filter installation](https://learn.microsoft.com/en-us/windows-hardware/drivers/wdf/installing-a-umdf-filter-driver).

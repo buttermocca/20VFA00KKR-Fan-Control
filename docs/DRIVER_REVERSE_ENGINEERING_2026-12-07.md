@@ -215,3 +215,57 @@ upstream 소스는 ThinkBook 2024년 이후 일부 모델에서 EC를 지나치�
 - [Lenovo Intelligent Cooling 기능 안내](https://download.lenovo.com/pccbbs/mobiles_pdf/tp_how_to_use_lenovo_intelligent_cooling_feature.pdf)
 - [Linux kernel Lenovo DYTC / 플랫폼 프로파일 코드](https://github.com/torvalds/linux/blob/master/drivers/platform/x86/lenovo/ideapad-laptop.c)
 - [공개 EnergyDrv 팬 제어 구현](https://github.com/jiarandiana0307/FanControl.LenovoPlugin)
+
+
+## 15. 전체 ACPI 덤프 분석: FANG / FANW 발견 (2026-12-07)
+
+사용자가 Windows 레지스트리 기반 추출 스크립트로 제공한 전체 ACPI ZIP을 분석했습니다. 포함된 AML 테이블은 DSDT 1개와 SSDT 21개이며 MANIFEST의 크기/체크섬을 확인했습니다.
+
+DSDT의 `\_SB.PCI0.LPC0.EC0`(PNP0C09 EC 장치) 안에서 다음 메서드가 확인됩니다.
+
+```asl
+Mutex (FAMX, 0)
+Method (FANG, 1, NotSerialized)
+{
+    Acquire (FAMX, 0xFFFF)
+    Store (Arg0, ERIB)
+    Store (ERBD, Local0)
+    Release (FAMX)
+    Return (Local0)
+}
+Method (FANW, 2, NotSerialized)
+{
+    Acquire (FAMX, 0xFFFF)
+    Store (Arg0, ERIB)
+    Store (Arg1, ERBD)
+    Release (FAMX)
+    Return (Arg1)
+}
+```
+
+AML Field 정의상 `ERIB`는 `ECMM` SystemMemory 영역의 offset 0x5D에 놓인 16-bit 인덱스 필드이고, `ERBD`는 `ERAM` EmbeddedControl 영역의 offset 0x5F에 놓인 8-bit 데이터 필드입니다. 따라서 메서드 동작은 다음과 같습니다.
+
+- `FANG(index)`: 인덱스를 설정한 뒤 해당 EC 인덱스의 1바이트 데이터를 읽어 반환
+- `FANW(index, value)`: 인덱스를 설정한 뒤 해당 EC 인덱스에 1바이트 값을 기록
+
+이것은 단순한 DYTC 열관리 프로파일과 별개로, ACPI를 통해 EC의 인덱스 데이터에 접근하는 직접 경로입니다. 다만 이 메서드가 존재한다는 사실만으로 특정 인덱스가 팬 PWM 또는 RPM이라고 확정할 수는 없습니다.
+
+### 15.1 공개 구현과의 유사성
+
+Linux upstream `thinkpad_acpi.c`의 ThinkPad Edge E531 경로도 동일한 `FANG` / `FANW` 메서드 명칭을 사용합니다. 해당 드라이버 주석과 구현에서는 `FANG(0x8100)`을 제어 모드, `FANG(0x8102)`를 팬 속도 백분율(0~100), `FANW(0x8106, 0x45)` 및 `FANW(0x8100, 0xFF)`를 수동 제어 진입, `FANW(0x8102, percentage)`를 목표 속도 설정으로 사용합니다. 자동 모드 복귀는 `FANW(0x8106, 0x05)` 및 `FANW(0x8100, 0x00)` 순서입니다.
+
+참고:
+- [Linux upstream thinkpad_acpi.c: FANG/FANW 설명 및 FANG 읽기](https://code.googlesource.com/linux/torvalds/linux/+/8bfab832ad6905ba70e69bad87a78f6d90cce64a/drivers/platform/x86/lenovo/thinkpad_acpi.c)
+- [Linux upstream thinkpad_acpi.c: FANW 수동/자동 제어](https://code.googlesource.com/linux/torvalds/linux/+/8bfab832ad6905ba70e69bad87a78f6d90cce64a/drivers/platform/x86/lenovo/thinkpad_acpi.c)
+- [E531 지원 패치 설명](https://lkml.iu.edu/2408.1/06685.html)
+
+중요 제한: 이 Linux 코드는 ThinkPad Edge E531에서 시험된 구현입니다. ThinkBook 14 G2 ARE / 20VF에서 동일한 EC 주소 매핑 및 쓰기 값이 실제로 작동한다는 뜻은 아닙니다. 이 프로젝트에서는 0x8100/0x8102/0x8106 값을 아직 실기기에 전송하지 않았으며, FANW 쓰기는 보류합니다.
+
+### 15.2 Windows에서 안전하게 읽는 경로
+
+Windows 공식 ACPI 인터페이스는 `IOCTL_ACPI_EVAL_METHOD_EX`를 통해 하위 장치의 ACPI 메서드를 평가할 수 있지만, Microsoft 문서상 호출 주체는 WDM/KMDF 드라이버 또는 Windows 8 이후 UMDF 사용자 모드 드라이버입니다. 일반 PowerShell 스크립트나 평범한 Win32 프로그램에서 이 IOCTL을 임의의 장치 핸들에 직접 보내는 방법으로 문서화되어 있지 않습니다.
+
+따라서 다음 단계는 EC PNP0C09 장치의 실제 Windows 드라이버/장치 인스턴스를 확인하고, FANW 쓰기 없이 `FANG(0x8100)`, `FANG(0x8102)`, `FANG(0x8106)`만 호출해 값을 읽는 합법적인 ACPI 평가 경로를 마련하는 것입니다. 읽기 결과가 E531 프로토콜과 일치하는지 검증하기 전까지 수동 쓰기 버튼이나 RPM 슬라이더를 만들지 않습니다.
+
+참고: [Microsoft: Evaluating ACPI Control Methods Synchronously](https://learn.microsoft.com/en-us/windows-hardware/drivers/acpi/evaluating-acpi-control-methods-synchronously), [IOCTL_ACPI_EVAL_METHOD_EX](https://learn.microsoft.com/en-us/windows-hardware/drivers/ddi/acpiioct/ni-acpiioct-ioctl_acpi_eval_method_ex).
+

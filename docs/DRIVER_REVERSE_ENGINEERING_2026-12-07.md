@@ -269,3 +269,46 @@ Windows 공식 ACPI 인터페이스는 `IOCTL_ACPI_EVAL_METHOD_EX`를 통해 하
 
 참고: [Microsoft: Evaluating ACPI Control Methods Synchronously](https://learn.microsoft.com/en-us/windows-hardware/drivers/acpi/evaluating-acpi-control-methods-synchronously), [IOCTL_ACPI_EVAL_METHOD_EX](https://learn.microsoft.com/en-us/windows-hardware/drivers/ddi/acpiioct/ni-acpiioct-ioctl_acpi_eval_method_ex).
 
+
+
+## 16. Windows PnP 장치 스택 확인 결과 (2026-12-07)
+
+사용자가 실행한 `pnputil /enum-devices` 결과:
+
+### EC0: `ACPI\\PNP0C09\\4&2cc38e7b&0`
+
+- 상태: Started / ProblemCode 0
+- 장치 PDO 이름: `\\Device\\00000048`
+- 드라이버 스택: `\\Driver\\ACPI`
+- BIOS 장치 이름: `\\_SB.PCI0.LPC0.EC0`
+- 자식: `ACPI\\VPC2004\\0`, `ACPI\\IDEA2004\\5&34fdda09&0`
+
+### VPC0: `ACPI\\VPC2004\\0`
+
+- 상태: Started / ProblemCode 0
+- 서비스: `ACPIVPC`
+- 드라이버: Lenovo `AcpiVpc.sys` 15.11.30.14, INF `oem130.inf`
+- 장치 PDO 이름: `\\Device\\0000004c`
+- 드라이버 스택: `\\Driver\\ACPIVPC` → `\\Driver\\ACPI`
+- BIOS 장치 이름: `\\_SB.PCI0.LPC0.EC0.VPC0`
+- `pnputil /interfaces` 결과에 별도 device-interface 항목은 표시되지 않았습니다. ACPIVPC가 제공하는 `\\.\\EnergyDrv` symbolic link는 별도 드라이버 생성 장치 경로이므로 이 출력과 구별합니다.
+
+### ITSD: `ACPI\\IDEA2004\\5&34fdda09&0`
+
+- 상태: Stopped / ProblemCode 0
+- 드라이버: Lenovo Notebook ITS 4.1.21.18, INF `oem24.inf`
+- BIOS 장치 이름: `\\_SB.PCI0.LPC0.EC0.ITSD`
+- 장치 스택에는 ACPI만 표시됩니다. 이 PnP 상태는 이전에 조회한 Win32 서비스 `LITSSVC`의 서비스 실행 상태와 별개로 해석해야 합니다.
+
+### FANG 평가 경로에 대한 의미
+
+DSDT에서 `FANG` / `FANW`는 `\\_SB.PCI0.LPC0.EC0` 장치의 메서드입니다. 즉 EC0의 immediate child control methods입니다. 반면 Lenovo `ACPIVPC` function driver는 child device `VPC0`의 stack에 연결되어 있습니다. Microsoft ACPI 문서상 `IOCTL_ACPI_EVAL_METHOD`는 요청을 보낸 PDO의 immediate child method를 평가하며, `IOCTL_ACPI_EVAL_METHOD_EX`는 그 PDO의 descendant child method를 평가합니다. VPC0 PDO에서 EC0의 sibling method인 FANG을 호출할 수 있다고 가정해서는 안 됩니다.
+
+따라서 정합한 Windows 구현 경로는 EC0 / PNP0C09 stack에 한정된 UMDF 2 또는 KMDF device-specific upper filter를 두고, 그 필터가 자신의 다음 ACPI stack target으로 `IOCTL_ACPI_EVAL_METHOD`를 보내는 방식입니다. 사용자 모드 GUI는 해당 필터의 전용 device interface로 읽기 전용 FANG 요청을 보내도록 구성할 수 있습니다. UMDF 필터는 기존 장치 스택의 I/O를 적절히 pass-through 해야 하므로, 설치 패키지와 rollback 절차 없이 EC0 필터를 먼저 설치하지 않습니다.
+
+참고:
+- [Microsoft: Evaluating ACPI Control Methods Synchronously](https://learn.microsoft.com/en-us/windows-hardware/drivers/acpi/evaluating-acpi-control-methods-synchronously)
+- [Microsoft: Installing a UMDF Filter Driver](https://learn.microsoft.com/en-us/windows-hardware/drivers/wdf/installing-a-umdf-filter-driver)
+- [Microsoft: Device Stacks for an ACPI Device](https://learn.microsoft.com/en-us/windows-hardware/drivers/acpi/device-stacks-for-an-acpi-device)
+
+현재 단계에서는 추가 EC 쓰기, ACPI override, filter driver 설치를 수행하지 않았습니다. 먼저 WDK 기반 읽기 전용 FANG probe/driver package를 별도로 준비하고, 테스트 서명·Secure Boot 상태와 복구 경로를 검토한 후에만 EC0 stack에 연결하는 것이 안전합니다.
